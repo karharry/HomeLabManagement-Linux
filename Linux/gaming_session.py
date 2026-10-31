@@ -546,10 +546,16 @@ class GamingLinuxSession(LinuxSession):
         items |= {NavItem.cpu, NavItem.gpu, NavItem.sensors}
         return sort_nav_items(items)
 
+    # Units that fail on stock Bazzite images without anything actually being wrong (bootupd can't
+    # update the bootloader on an ostree deployment), so they shouldn't raise a critical alert.
+    BENIGN_FAILED_UNITS = {"bootloader-update"}
+
     # -- polling --
     def _poll(self) -> bool:
         ok = super()._poll()
         if ok:
+            self.extra_alerts = [a for a in self.extra_alerts
+                                 if a.id.removeprefix("svc-").removesuffix(".service") not in self.BENIGN_FAILED_UNITS]
             self._collect_hw(with_procs=False)
         return ok
 

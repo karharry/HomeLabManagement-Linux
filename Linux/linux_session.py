@@ -277,6 +277,10 @@ def _parse_filesystems(lines: list[str]):
             continue
         if f[0].startswith("/dev/loop") or f[6].startswith("/var/lib/docker") or f[6].startswith("/snap") or f[1] == "zfs":
             continue
+        # Read-only image mounts (AppImage /tmp/.mount_*, squashfs/erofs, flatpak runtimes) are always 100% full.
+        if (f[1] in ("squashfs", "erofs", "iso9660", "overlay") or f[1].startswith("fuse.") and f[6].startswith(("/tmp/", "/run/user/"))
+                or f[6].startswith(("/tmp/.mount_", "/run/user/", "/run/media/")) and size == used):
+            continue
         key = f[0] + f[6]
         if key in seen:
             continue

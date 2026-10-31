@@ -172,3 +172,13 @@ def test_theme_mode_override_and_sidebar_colors(monkeypatch):
     assert tm.dark and tm.mode == "system"
     for s in (theme.DARK, theme.LIGHT):
         assert len({s.machine, s.group, s.nav, s.text}) == 4
+
+
+def test_noise_filtered_from_alerts():
+    import linux_session as ls
+    df = ["/dev/sda1 btrfs 1000 500 500 50% /",
+          "claude.appimage fuse.claude.appimage 225837056 225837056 0 100% /tmp/.mount_claudeEIKaIa"]
+    assert [m for _, _, _, m in ls._parse_filesystems(df)] == ["/"]
+    from core import AlertItem
+    s = gs.GamingLinuxSession(Machine(kind=MachineKind.bazzite, host="h", user="u"))
+    assert "bootloader-update" in s.BENIGN_FAILED_UNITS
