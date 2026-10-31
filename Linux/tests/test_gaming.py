@@ -156,3 +156,19 @@ def test_tray_menu_has_actions_without_machines():
     t = TrayIcon(AppModel(), QWidget())
     titles = [a.text() for a in t.contextMenu().actions() if a.text()]
     assert {"Show Window", "Preferences…", "Quit HomeLab Management"} <= set(titles)
+
+
+def test_theme_mode_override_and_sidebar_colors(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    import theme
+    tm = theme.ThemeManager.instance()
+    monkeypatch.setattr(theme, "_is_system_dark", lambda: True)
+    tm.set_mode("light")
+    assert tm.mode == "light" and not tm.dark and store.pref("themeMode") == "light"
+    tm.set_mode("dark")
+    assert tm.dark
+    tm.set_mode("system")
+    assert tm.dark and tm.mode == "system"
+    for s in (theme.DARK, theme.LIGHT):
+        assert len({s.machine, s.group, s.nav, s.text}) == 4

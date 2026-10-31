@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QTreeWidget,
                                  QTreeWidgetItem, QStackedWidget, QToolBar, QPushButton, QLabel,
                                  QMessageBox, QMenu, QApplication, QFileDialog)
-from PySide6.QtGui import QAction, QColor, QDesktopServices
+from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices
 
 from core import Machine, NavItem, MachineKind, NAV_GROUP_OF
 from app_model import AppModel
@@ -170,6 +170,18 @@ class MainWindow(QMainWindow):
         file_menu.addAction("Import Machines…", self._import_machines)
         file_menu.addSeparator()
         file_menu.addAction("Preferences…", self._show_preferences)
+        appearance = menu_bar.addMenu("View")
+        self._mode_actions = {}
+        mode_group = QActionGroup(self)
+        for mode, label in (("system", "System Mode"), ("light", "Light Mode"), ("dark", "Dark Mode")):
+            act = appearance.addAction(label)
+            act.setCheckable(True)
+            mode_group.addAction(act)
+            act.triggered.connect(lambda _=False, m=mode: theme.ThemeManager.instance().set_mode(m))
+            self._mode_actions[mode] = act
+        tm = theme.ThemeManager.instance()
+        self._mode_actions[tm.mode].setChecked(True)
+        tm.mode_changed.connect(lambda m: self._mode_actions[m].setChecked(True))
         file_menu.addAction("Check for Updates…", lambda: self.check_updates(True))
 
         self._current_page: Optional[QWidget] = None
@@ -196,10 +208,19 @@ class MainWindow(QMainWindow):
         self.tree.clear()
         all_item = QTreeWidgetItem(["All Machines"])
         all_item.setData(0, ROLE_KIND, "overview")
+        sch = theme.current()
+        all_item.setForeground(0, QColor(sch.machine))
+        all_font = all_item.font(0)
+        all_font.setBold(True)
+        all_item.setFont(0, all_font)
         self.tree.addTopLevelItem(all_item)
         for s in self.model.ordered_sessions:
             m_item = QTreeWidgetItem([self._machine_label(s)])
             m_item.setData(0, ROLE_KIND, "machine")
+            m_item.setForeground(0, QColor(sch.machine))
+            mf = m_item.font(0)
+            mf.setBold(True)
+            m_item.setFont(0, mf)
             m_item.setData(0, ROLE_MACHINE_ID, s.id)
             self.tree.addTopLevelItem(m_item)
             if s.id == self.model.selected_id:
@@ -211,6 +232,7 @@ class MainWindow(QMainWindow):
                     last_group = group
                     nav_item = QTreeWidgetItem([self._nav_label(s, nav)])
                     nav_item.setData(0, ROLE_KIND, "nav")
+                    nav_item.setForeground(0, QColor(sch.nav))
                     nav_item.setData(0, ROLE_MACHINE_ID, s.id)
                     nav_item.setData(0, ROLE_NAV, nav)
                     m_item.addChild(nav_item)
@@ -242,7 +264,7 @@ class MainWindow(QMainWindow):
         f.setBold(True)
         f.setPointSize(max(9, f.pointSize() - 1))
         item.setFont(0, f)
-        item.setForeground(0, QColor(theme.current().text_secondary))
+        item.setForeground(0, QColor(theme.current().group))
         return item
 
     def _item_clicked(self, item: QTreeWidgetItem, column: int):

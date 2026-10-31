@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QCheckBox, QLabel, QMessageBox, QFormLayout,
-                                 QSpinBox)
+                                 QSpinBox, QComboBox)
 
 from core import store
 import prefs_autostart
@@ -51,6 +51,15 @@ class SettingsDialog(QDialog):
         lay.addWidget(self.notify_check)
 
         form = QFormLayout()
+        import theme
+        tm = theme.ThemeManager.instance()
+        self.mode_combo = QComboBox()
+        for key, label in (("system", "System"), ("light", "Light"), ("dark", "Dark")):
+            self.mode_combo.addItem(label, key)
+        self.mode_combo.setCurrentIndex(self.mode_combo.findData(tm.mode))
+        self.mode_combo.currentIndexChanged.connect(lambda _: tm.set_mode(self.mode_combo.currentData()))
+        tm.mode_changed.connect(lambda m: self.mode_combo.setCurrentIndex(self.mode_combo.findData(m)))
+        form.addRow("Appearance", self.mode_combo)
         for key, label, default, lo, hi, suffix in (
                 ("alertStoragePct", "Storage alert at", 85, 50, 99, " % full"),
                 ("alertMemPct", "Memory alert at", 92, 50, 99, " % used"),

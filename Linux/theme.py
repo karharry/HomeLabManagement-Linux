@@ -29,18 +29,26 @@ class Scheme:
     warning: str
     danger: str
     track: str
+    machine: str   # sidebar machine names
+    group: str     # sidebar category headers (Hardware, Software, ...)
+    nav: str       # sidebar page entries (Dashboard, Storage, ...)
 
 
 DARK = Scheme(
     window="#1e1f22", base="#17181a", card="#323438", card_border="#53565e",
     text="#ffffff", text_secondary="#d3d6dc", accent="#5b9dff",
     success="#3ba55c", warning="#faa61a", danger="#ff5c5c", track="#141518",
+    machine="#ffc857", group="#4fd1c5", nav="#9ec1ff",
 )
 LIGHT = Scheme(
     window="#f2f3f5", base="#ffffff", card="#ffffff", card_border="#c7cad0",
     text="#13151a", text_secondary="#33353b", accent="#1a73e8",
     success="#1f9254", warning="#b36a00", danger="#d93025", track="#e3e5e8",
+    machine="#a35a00", group="#0f766e", nav="#1f4fa3",
 )
+
+
+MODES = ("system", "light", "dark")
 
 
 def _is_system_dark() -> bool:
@@ -53,15 +61,36 @@ def _is_system_dark() -> bool:
 
 class ThemeManager(QObject):
     changed = Signal()
+    mode_changed = Signal(str)
     _instance: "ThemeManager | None" = None
 
     def __init__(self):
         super().__init__()
-        self.dark = _is_system_dark()
+        self.mode = self._stored_mode()
+        self.dark = self._wants_dark()
         self.scheme: Scheme = DARK if self.dark else LIGHT
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._poll)
         self._timer.start(3000)
+
+    @staticmethod
+    def _stored_mode() -> str:
+        from core import store
+        m = store.pref("themeMode", "system")
+        return m if m in MODES else "system"
+
+    def _wants_dark(self) -> bool:
+        return {"light": False, "dark": True}.get(self.mode, _is_system_dark())
+
+    def set_mode(self, mode: str):
+        """Manual Light / Dark override, or "system" to follow the desktop; persisted in prefs."""
+        from core import store
+        if mode not in MODES:
+            return
+        self.mode = mode
+        store.set_pref("themeMode", mode)
+        self._poll()
+        self.mode_changed.emit(mode)
 
     @classmethod
     def instance(cls) -> "ThemeManager":
@@ -70,7 +99,7 @@ class ThemeManager(QObject):
         return cls._instance
 
     def _poll(self):
-        dark = _is_system_dark()
+        dark = self._wants_dark()
         if dark != self.dark:
             self.dark = dark
             self.scheme = DARK if dark else LIGHT
