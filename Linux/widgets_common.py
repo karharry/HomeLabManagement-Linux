@@ -28,10 +28,19 @@ def preserve_scroll(list_widget):
     (e.g. TrueNAS Apps, Windows Sensors)."""
     bar = list_widget.verticalScrollBar()
     pos = bar.value()
+    # Also keep the selected row: a rebuild would otherwise drop the user's selection every poll.
+    row = list_widget.currentRow() if hasattr(list_widget, "currentRow") else -1
     try:
         yield
     finally:
         bar.setValue(min(pos, bar.maximum()))
+        if row >= 0:
+            count = list_widget.rowCount() if hasattr(list_widget, "rowCount") else list_widget.count()
+            if row < count:
+                if hasattr(list_widget, "selectRow"):
+                    list_widget.selectRow(row)
+                else:
+                    list_widget.setCurrentRow(row)
 
 # Status-semantic colors (Apple system-color equivalents): kept fixed across themes since they're
 # chosen to read clearly on both light and dark backgrounds, unlike plain gray/accent text.

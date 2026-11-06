@@ -106,3 +106,38 @@ def test_failed_task_alert_clears_after_later_success_and_ignores_console():
              mk("vzdump", 120, "ERROR", "101"), mk("vzdump", 130, "ERROR", "102"), mk("vzdump", 140, "OK", "102")]
     got = ps.failing_tasks(tasks, 0)
     assert [(t["type"], t["id"]) for t in got] == [("vzdump", "101")]
+
+
+def test_refresh_is_deferred_while_a_popup_is_open(monkeypatch):
+    from PySide6.QtWidgets import QApplication, QWidget
+    QApplication.instance() or QApplication([])
+    from machine_session import make_session
+    from page_base import SessionPage
+    s = make_session(Machine(kind=MachineKind.proxmox, host="h", user="u"))
+    seen = []
+
+    class P(SessionPage):
+        def _on_updated(self, topic):
+            seen.append(topic)
+
+    p = P(s)
+    popup = QWidget()
+    monkeypatch.setattr(QApplication, "activePopupWidget", staticmethod(lambda: popup))
+    s.updated.emit("guests")
+    assert seen == [] and p._deferred == ["guests"]
+    monkeypatch.setattr(QApplication, "activePopupWidget", staticmethod(lambda: None))
+    p._flush_deferred()
+    assert seen == ["guests"]
+
+
+def test_preserve_scroll_keeps_selected_row():
+    from PySide6.QtWidgets import QApplication, QListWidget
+    QApplication.instance() or QApplication([])
+    from widgets_common import preserve_scroll
+    lw = QListWidget()
+    lw.addItems(["a", "b", "c"])
+    lw.setCurrentRow(2)
+    with preserve_scroll(lw):
+        lw.clear()
+        lw.addItems(["a", "b", "c"])
+    assert lw.currentRow() == 2
