@@ -98,3 +98,11 @@ def test_session_thread_runs_and_polls_fake_failure():
     """Regression: a helper named _run once shadowed MachineSession._run (the worker loop)."""
     from machine_session import MachineSession
     assert ps.ProxmoxSession._run is MachineSession._run
+
+
+def test_failed_task_alert_clears_after_later_success_and_ignores_console():
+    mk = lambda typ, start, status, vid="": dict(type=typ, id=vid, start=start, end=start + 1, ok=status == "OK", running=False)
+    tasks = [mk("aptupdate", 100, "ERROR"), mk("aptupdate", 200, "OK"), mk("vncproxy", 150, "ERROR", "100"),
+             mk("vzdump", 120, "ERROR", "101"), mk("vzdump", 130, "ERROR", "102"), mk("vzdump", 140, "OK", "102")]
+    got = ps.failing_tasks(tasks, 0)
+    assert [(t["type"], t["id"]) for t in got] == [("vzdump", "101")]

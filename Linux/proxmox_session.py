@@ -118,6 +118,22 @@ def parse_tasks(rows: list[dict]) -> list[dict]:
     return out
 
 
+# Interactive console sessions: Proxmox logs a "failed" task whenever a console tab is closed or opened
+# on a stopped guest, which says nothing about the node's health.
+CONSOLE_TASKS = {"vncproxy", "vncshell", "termproxy", "spiceproxy", "spiceshell"}
+
+
+def failing_tasks(tasks: list[dict], cutoff: float) -> list[dict]:
+    """Failed tasks since `cutoff` whose type (per guest id) hasn't succeeded since — a later successful
+    run (e.g. apt update after fixing the repositories) clears it. Console sessions are ignored."""
+    latest: dict[tuple, dict] = {}
+    for t in sorted(tasks, key=lambda t: t["start"]):  # oldest first, so the newest run wins
+        if t["running"] or t["type"] in CONSOLE_TASKS:
+            continue
+        latest[(t["type"], t["id"])] = t
+    return [t for t in latest.values() if not t["ok"] and t["end"] > cutoff]
+
+
 def last_rrd(points: list[dict], *keys) -> dict:
     """Latest data point that has a value for each of keys (rrddata ends with empty future slots)."""
     out = {}
@@ -383,7 +399,7 @@ class ProxmoxSession(MachineSession):
             if isinstance(w, (int, float)) and w <= 10:
                 a.append(AlertItem(f"wear-{d['dev']}", AlertItem.WARNING, f"Disk {d['dev']} has {w:.0f}% life left", d["model"]))
         cutoff = time.time() - 24 * 3600
-        failed = [t for t in self.tasks if not t["running"] and not t["ok"] and t["end"] > cutoff]
+        failed = failing_tasks(self.tasks, cutoff)
         if failed:
             a.append(AlertItem("tasks-failed", AlertItem.WARNING, f"{len(failed)} failed task(s) in the last 24 h",
                                ", ".join(sorted({t['type'] for t in failed}))))
