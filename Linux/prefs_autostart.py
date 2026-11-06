@@ -11,6 +11,9 @@ ENTRY = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/
 
 
 def _exec_command() -> str:
+    launcher = os.path.expanduser("~/.local/bin/homelab-management")
+    if os.path.exists(launcher):  # installed launcher self-heals the venv after system Python updates
+        return shlex.quote(launcher)
     if getattr(sys, "frozen", False):
         return shlex.quote(sys.executable)
     return f"{shlex.quote(sys.executable)} {shlex.quote(os.path.abspath(sys.argv[0]))}"

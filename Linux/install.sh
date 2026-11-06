@@ -7,8 +7,22 @@ mkdir -p "$bin" "$apps" "$icons"
 if [ -x "$here/HomeLabManagement" ]; then
   ln -sf "$here/HomeLabManagement" "$bin/homelab-management"
 else
-  [ -d "$here/.venv" ] || { python3 -m venv "$here/.venv"; "$here/.venv/bin/pip" install -q -r "$here/requirements.txt"; }
-  printf '#!/bin/sh\nexec "%s/.venv/bin/python" "%s/app.py" "$@"\n' "$here" "$here" > "$bin/homelab-management"
+  cat > "$bin/homelab-management" <<LAUNCHER
+#!/bin/sh
+# Self-healing launcher: a distro update that bumps the system Python (Bazzite/Fedora/CachyOS do this)
+# leaves the venv's site-packages orphaned, so rebuild it automatically instead of failing silently.
+here="$here"
+log="\${XDG_CONFIG_HOME:-\$HOME/.config}/HomeLabManagement/launch.log"
+mkdir -p "\$(dirname "\$log")"
+if ! "\$here/.venv/bin/python" -c "import PySide6, paramiko, keyring" 2>/dev/null; then
+  command -v notify-send >/dev/null && notify-send "HomeLab Management" "Python was updated - rebuilding its environment (needs internet)..."
+  rm -rf "\$here/.venv"
+  { python3 -m venv "\$here/.venv" && "\$here/.venv/bin/pip" install -q -r "\$here/requirements.txt"; } >"\$log" 2>&1 || {
+    command -v notify-send >/dev/null && notify-send -u critical "HomeLab Management" "Couldn't rebuild the Python environment. See \$log"
+    exit 1; }
+fi
+exec "\$here/.venv/bin/python" "\$here/app.py" "\$@" 2>>"\$log"
+LAUNCHER
   chmod +x "$bin/homelab-management"
 fi
 cp "$here/app_icon.svg" "$icons/homelab-management.svg"
