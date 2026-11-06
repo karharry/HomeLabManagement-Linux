@@ -108,7 +108,7 @@ class MachineEditor(QDialog):
         self.ssh_port_spin.setRange(1, 65535)
         self.ssh_port_spin.setValue(self.machine.sshPort)
         self.ssh_user_edit = QLineEdit(self.machine.sshUser)
-        self.ssh_password_edit = QLineEdit("")
+        self.ssh_password_edit = QLineEdit(MachineStore.ssh_password(existing.id) if existing else "")
         self.ssh_password_edit.setEchoMode(QLineEdit.Password)
         self.ssh_sudo = QCheckBox("Use sudo")
         self.ssh_sudo.setChecked(self.machine.sshSudo)
@@ -138,6 +138,32 @@ class MachineEditor(QDialog):
         opn_hint.setWordWrap(True)
         opn_hint.setStyleSheet("color: palette(mid); font-size: 13px;")
         opn_form.addRow(opn_hint)
+
+        # Proxmox section
+        self.pve_group = QGroupBox("Proxmox VE API")
+        pve_form = QFormLayout(self.pve_group)
+        self.pve_use_tls = QCheckBox("Use HTTPS")
+        self.pve_use_tls.setChecked(self.machine.useTLS)
+        self.pve_allow_self_signed = QCheckBox("Allow self-signed certificate")
+        self.pve_allow_self_signed.setChecked(self.machine.allowSelfSigned)
+        self.pve_user_edit = QLineEdit(self.machine.user)
+        self.pve_user_edit.setPlaceholderText("root@pam!tokenname  or  root@pam")
+        self.pve_secret_edit = QLineEdit(self.secret)
+        self.pve_secret_edit.setEchoMode(QLineEdit.Password)
+        self.pve_node_edit = QLineEdit(self.machine.pveNode)
+        self.pve_node_edit.setPlaceholderText("auto (the node answering this address)")
+        pve_form.addRow(self.pve_use_tls)
+        pve_form.addRow(self.pve_allow_self_signed)
+        pve_form.addRow("User / API token ID", self.pve_user_edit)
+        pve_form.addRow("Password / token secret", self.pve_secret_edit)
+        pve_form.addRow("Node", self.pve_node_edit)
+        pve_hint = QLabel("Best: an API token (Datacenter → Permissions → API Tokens, user@realm!name) with "
+                           "Privilege Separation off and a role such as PVEAdmin on /. A plain user@realm "
+                           "plus password also works (no two-factor). The SSH section below is optional and "
+                           "adds the console, apt upgrades and hardware temperatures/fans.")
+        pve_hint.setWordWrap(True)
+        pve_hint.setStyleSheet("color: palette(mid); font-size: 13px;")
+        pve_form.addRow(pve_hint)
 
         self.tn_fan_group = QGroupBox("Fan Control (optional — needs a ‘fanctl’ container)")
         tn_fan_form = QFormLayout(self.tn_fan_group)
@@ -198,7 +224,7 @@ class MachineEditor(QDialog):
         self.mac_edit.setPlaceholderText("AA:BB:CC:DD:EE:FF")
         wol_form.addRow("MAC address", self.mac_edit)
 
-        for w in (self.tn_group, self.tn_ssh_group, self.tn_fan_group, self.opn_group, self.login_group,
+        for w in (self.tn_group, self.tn_ssh_group, self.tn_fan_group, self.opn_group, self.pve_group, self.login_group,
                   self.hint_label, self.lhm_group, self.weburl_group, self.wol_group):
             self.kind_container.addWidget(w)
 
@@ -242,12 +268,14 @@ class MachineEditor(QDialog):
             self.port_spin.setValue(kind.default_port)
         is_tn = kind == MachineKind.truenas
         is_opn = kind == MachineKind.opnsense
+        is_pve = kind == MachineKind.proxmox
         self.tn_group.setVisible(is_tn)
-        self.tn_ssh_group.setVisible(is_tn)
+        self.tn_ssh_group.setVisible(is_tn or is_pve)
+        self.pve_group.setVisible(is_pve)
         self.tn_fan_group.setVisible(is_tn)
         self.opn_group.setVisible(is_opn)
-        self.login_group.setVisible(not is_tn and not is_opn)
-        self.hint_label.setVisible(not is_tn and not is_opn)
+        self.login_group.setVisible(not is_tn and not is_opn and not is_pve)
+        self.hint_label.setVisible(not is_tn and not is_opn and not is_pve)
         self.lhm_group.setVisible(kind == MachineKind.windows)
         self.weburl_group.setVisible(kind in (MachineKind.raspios, MachineKind.arch, MachineKind.debian))
         hints = {
@@ -282,6 +310,15 @@ class MachineEditor(QDialog):
             m.sshUser = self.ssh_user_edit.text()
             m.sshSudo = self.ssh_sudo.isChecked()
             m.fanPort = self.fan_port_spin.value()
+        elif m.kind == MachineKind.proxmox:
+            m.useTLS = self.pve_use_tls.isChecked()
+            m.allowSelfSigned = self.pve_allow_self_signed.isChecked()
+            m.user = self.pve_user_edit.text()
+            m.pveNode = self.pve_node_edit.text().strip()
+            m.sshEnabled = self.ssh_enabled.isChecked()
+            m.sshPort = self.ssh_port_spin.value()
+            m.sshUser = self.ssh_user_edit.text()
+            m.sshSudo = self.ssh_sudo.isChecked()
         elif m.kind == MachineKind.opnsense:
             m.useTLS = self.opn_use_tls.isChecked()
             m.allowSelfSigned = self.opn_allow_self_signed.isChecked()
@@ -301,6 +338,8 @@ class MachineEditor(QDialog):
             return self.tn_secret_edit.text()
         if kind == MachineKind.opnsense:
             return self.opn_secret_edit.text()
+        if kind == MachineKind.proxmox:
+            return self.pve_secret_edit.text()
         return self.secret_edit.text()
 
     def _test_connection(self):
@@ -332,7 +371,7 @@ class MachineEditor(QDialog):
     def _forget_host_key(self):
         if self.existing:
             from ssh_runner import forget_host_key
-            port = self.ssh_port_spin.value() if self.existing.kind == MachineKind.truenas else self.port_spin.value()
+            port = self.ssh_port_spin.value() if self.existing.kind in (MachineKind.truenas, MachineKind.proxmox) else self.port_spin.value()
             forget_host_key(self.host_edit.text(), port)
             tls_pin.forget(self.host_edit.text(), self.port_spin.value())
             QMessageBox.information(self, "Forgotten", "The pinned SSH host key and TLS certificate have been forgotten.")

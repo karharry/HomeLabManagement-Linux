@@ -1,6 +1,8 @@
 """TrueNAS Apps / VMs / Containers pages. Mirrors App/Pages/TrueNASPages.swift."""
 from __future__ import annotations
 
+from PySide6.QtGui import QFontDatabase
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QListWidget,
                                  QListWidgetItem, QWidget, QDialog, QLineEdit, QTextEdit, QFileDialog,
@@ -376,7 +378,7 @@ class ContainersPage(SessionPage):
         text = QTextEdit()
         text.setReadOnly(True)
         from PySide6.QtGui import QFont
-        f = QFont("Consolas")
+        f = QFontDatabase.systemFont(QFontDatabase.FixedFont)
         f.setPointSize(9)
         text.setFont(f)
         lay.addWidget(text, 1)

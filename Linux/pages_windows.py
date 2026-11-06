@@ -249,6 +249,8 @@ class WindowsSensorsPage(SessionPage):
             return (f"Couldn't reach LibreHardwareMonitor's Remote Web Server at port {s.machine.lhmPort}. "
                     "Make sure it's checked in LibreHardwareMonitor's Options menu and the app is still "
                     "running, then check this machine's Edit sheet for the right port.")
+        if s.machine.kind.value == "proxmox":
+            return s.hw_error or "No hwmon sensors found over SSH. Install lm-sensors on the node and run sensors-detect."
         if s.machine.kind.value == "bazzite":
             return ("No hwmon sensors found. Make sure the kernel has loaded the sensor drivers "
                     "(k10temp/coretemp, amdgpu, nct6775, ...); `sensors-detect` from lm_sensors can help.")

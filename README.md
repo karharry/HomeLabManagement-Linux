@@ -3,7 +3,7 @@
 > Looking for macOS or Windows? See **[HomeLabManagement-Mac](https://github.com/karharry/HomeLabManagement-Mac)** and **[HomeLabManagement-Windows](https://github.com/karharry/HomeLabManagement-Windows)**.
 
 A Linux desktop app (PySide6/Qt) for monitoring and managing a home
-lab: TrueNAS SCALE, Linux (Debian/Ubuntu, Raspberry Pi OS, Arch, **Bazzite / CachyOS**), Windows, Mac,
+lab: TrueNAS SCALE, Linux (Debian/Ubuntu, Raspberry Pi OS, Arch, **Bazzite / CachyOS**), **Proxmox VE**, Windows, Mac,
 and OPNsense machines, all from one sidebar.
 
 > **Project status:** This is a personal tool I built for my own home lab and
@@ -27,6 +27,13 @@ and OPNsense machines, all from one sidebar.
   per-core load and frequency, governor/EPP/boost, package temperature), GPU for NVIDIA (`nvidia-smi`), AMD
   (amdgpu sysfs) and Intel (i915/xe) incl. hybrid iGPU+dGPU — utilisation, VRAM/GTT, clocks, temps, power, fan,
   PCIe link, top GPU processes — hardware sensors (hwmon), and updates via rpm-ostree/pacman + Flatpak
+- **Proxmox VE** (single node or cluster, over the REST API): VMs and LXC containers with power actions
+  (start/shutdown/reboot/reset/suspend/stop), snapshots, clone, migrate, back up, destroy, config view and
+  browser console; hardware info (CPU, memory, kernel, boot mode, disks with SMART/wear, PCI and USB
+  devices); storage pools and content (ISOs, templates, backups with restore/delete); tasks with logs;
+  cluster/HA/Ceph/pools; network; firewall rules; services; syslog; apt updates; users/groups/roles; alerts
+  for offline nodes, lost quorum, failing disks and failed tasks. Optional SSH adds the console, `apt
+  dist-upgrade`, and hwmon temperatures/fans/CPU frequency
 - **Windows**: CPU (per-core), GPU (multi-adapter, NVIDIA-aware), hardware
   sensors (via LibreHardwareMonitor), startup items, scheduled tasks, installed
   software, updates, event log, users, console
@@ -90,6 +97,15 @@ setup on **that machine**; everything below is optional unless marked required.
   `C:\Program Files\WireGuard`) if you want to manage tunnels on that PC.
 - **Remote Desktop** enabled on the target for the RDP quick-connect button (the app launches
   the built-in `mstsc.exe`).
+
+### Proxmox VE machines
+
+- Port **8006** (HTTPS, self-signed certificates are pinned on first connect). No SSH needed.
+- Create an **API token** (Datacenter → Permissions → API Tokens) and enter it as `user@realm!tokenname` with the
+  secret; untick *Privilege Separation* and give the user a role such as `PVEAdmin` on `/` for full control (or
+  `PVEAuditor` for read-only). A plain `user@realm` + password also works, but not with two-factor auth.
+- Optional **SSH** (same fields as TrueNAS): console, `apt dist-upgrade`, temperatures/fans/CPU clocks.
+- Leave *Node* blank to manage the node you connected to; a cluster is visible through any one node.
 
 ### Bazzite / CachyOS machines
 

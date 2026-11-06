@@ -46,6 +46,7 @@ class MachineKind(str, Enum):
     windows = "windows"
     macos = "macos"
     opnsense = "opnsense"
+    proxmox = "proxmox"
 
     @property
     def label(self) -> str:
@@ -58,6 +59,7 @@ class MachineKind(str, Enum):
             MachineKind.windows: "Windows",
             MachineKind.macos: "macOS",
             MachineKind.opnsense: "OPNsense",
+            MachineKind.proxmox: "Proxmox VE",
         }[self]
 
     @property
@@ -72,14 +74,17 @@ class MachineKind(str, Enum):
             MachineKind.windows: "pc",
             MachineKind.macos: "mac",
             MachineKind.opnsense: "firewall",
+            MachineKind.proxmox: "server",
         }[self]
 
     @property
     def is_posix_shell(self) -> bool:
-        return self not in (MachineKind.truenas, MachineKind.windows, MachineKind.opnsense)
+        return self not in (MachineKind.truenas, MachineKind.windows, MachineKind.opnsense, MachineKind.proxmox)
 
     @property
     def default_port(self) -> int:
+        if self == MachineKind.proxmox:
+            return 8006
         return 443 if self in (MachineKind.truenas, MachineKind.opnsense) else 22
 
     @property
@@ -108,6 +113,10 @@ class MachineKind(str, Enum):
             items = {NavItem.dashboard, NavItem.storage, NavItem.power, NavItem.processes, NavItem.services,
                      NavItem.startup, NavItem.software, NavItem.updates, NavItem.logs, NavItem.users,
                      NavItem.console, NavItem.alerts}
+        elif self == MachineKind.proxmox:
+            items = {NavItem.dashboard, NavItem.storage, NavItem.hardware_info, NavItem.vms, NavItem.containers,
+                     NavItem.backups, NavItem.tasks, NavItem.cluster, NavItem.network, NavItem.firewall,
+                     NavItem.services, NavItem.updates, NavItem.logs, NavItem.users, NavItem.alerts}
         elif self == MachineKind.opnsense:
             items = {NavItem.dashboard, NavItem.storage, NavItem.network, NavItem.services,
                      NavItem.dhcp_leases, NavItem.dnsmasq_hosts, NavItem.updates, NavItem.alerts}
@@ -125,7 +134,7 @@ class MachineKind(str, Enum):
 
 
 ALL_KINDS = [MachineKind.truenas, MachineKind.debian, MachineKind.raspios, MachineKind.arch,
-             MachineKind.bazzite, MachineKind.windows, MachineKind.macos, MachineKind.opnsense]
+             MachineKind.bazzite, MachineKind.windows, MachineKind.macos, MachineKind.opnsense, MachineKind.proxmox]
 
 
 class NavItem(str, Enum):
@@ -162,6 +171,11 @@ class NavItem(str, Enum):
     local_dns = "Local DNS"
     dnsmasq_hosts = "Static Hosts"
     history = "History"
+    hardware_info = "Hardware Info"
+    tasks = "Tasks"
+    backups = "Backups & Content"
+    cluster = "Cluster"
+    firewall = "Firewall"
 
     @property
     def icon(self) -> str:
@@ -175,7 +189,8 @@ class NavItem(str, Enum):
             NavItem.software: "box", NavItem.datasets: "folder", NavItem.shares: "drive", NavItem.network: "network",
             NavItem.data_protection: "lock", NavItem.raspberry_pi: "cpu", NavItem.vpn: "lock",
             NavItem.dhcp_leases: "network", NavItem.local_dns: "folder", NavItem.dnsmasq_hosts: "folder",
-            NavItem.history: "clock",
+            NavItem.history: "clock", NavItem.hardware_info: "cpu", NavItem.tasks: "list", NavItem.backups: "drive",
+            NavItem.cluster: "network", NavItem.firewall: "shield",
         }[self]
 
 
@@ -186,14 +201,14 @@ class NavItem(str, Enum):
 # none of a group's items simply doesn't show that group's header.
 NAV_GROUPS: list[tuple[Optional[str], list["NavItem"]]] = [
     (None, [NavItem.dashboard]),
-    ("Hardware", [NavItem.storage, NavItem.cpu, NavItem.gpu, NavItem.sensors, NavItem.power,
+    ("Hardware", [NavItem.storage, NavItem.hardware_info, NavItem.cpu, NavItem.gpu, NavItem.sensors, NavItem.power,
                   NavItem.fan, NavItem.raspberry_pi]),
     ("Software", [NavItem.apps, NavItem.vms, NavItem.containers, NavItem.startup, NavItem.software,
-                  NavItem.scheduled_tasks, NavItem.updates]),
+                  NavItem.scheduled_tasks, NavItem.backups, NavItem.updates]),
     ("Network", [NavItem.network, NavItem.dhcp_leases, NavItem.dnsmasq_hosts, NavItem.local_dns,
-                 NavItem.pihole, NavItem.tailscale, NavItem.vpn, NavItem.pikvm]),
+                 NavItem.pihole, NavItem.tailscale, NavItem.vpn, NavItem.pikvm, NavItem.firewall]),
     ("Data", [NavItem.datasets, NavItem.shares, NavItem.data_protection]),
-    ("System", [NavItem.history, NavItem.processes, NavItem.services, NavItem.logs, NavItem.users, NavItem.console]),
+    ("System", [NavItem.history, NavItem.tasks, NavItem.cluster, NavItem.processes, NavItem.services, NavItem.logs, NavItem.users, NavItem.console]),
     (None, [NavItem.alerts]),
 ]
 
@@ -216,7 +231,7 @@ def sort_nav_items(items) -> list["NavItem"]:
 _DEFAULTS = dict(
     id=None, kind=MachineKind.debian, name="", host="", port=22, user="",
     useTLS=True, allowSelfSigned=True, usePassword=False, sshEnabled=False, sshPort=22, sshUser="",
-    sshSudo=True, fanPort=9595, useSudo=True, lhmPort=0, webUrl="", mac="",
+    sshSudo=True, fanPort=9595, useSudo=True, lhmPort=0, webUrl="", mac="", pveNode="",
 )
 
 
@@ -240,6 +255,7 @@ class Machine:
     lhmPort: int = 0
     webUrl: str = ""
     mac: str = ""  # for Wake-on-LAN
+    pveNode: str = ""  # Proxmox: node to manage (blank = the one answering, or the first)
 
     @staticmethod
     def from_dict(d: dict) -> "Machine":
@@ -266,7 +282,7 @@ class Machine:
         """The admin page to open: the configured link, else the API host for kinds that are web-first."""
         if self.webUrl.strip():
             return self.webUrl.strip()
-        if self.kind in (MachineKind.truenas, MachineKind.opnsense) and self.host.strip():
+        if self.kind in (MachineKind.truenas, MachineKind.opnsense, MachineKind.proxmox) and self.host.strip():
             return f"{'https' if self.useTLS else 'http'}://{self.host.strip()}:{self.port}"
         return ""
 
@@ -280,7 +296,7 @@ class Machine:
 
     @property
     def effective_ssh_port(self) -> int:
-        return self.sshPort if self.kind == MachineKind.truenas else self.port
+        return self.sshPort if self.kind in (MachineKind.truenas, MachineKind.proxmox) else self.port
 
 
 # ----------------------------------------------------------------------------

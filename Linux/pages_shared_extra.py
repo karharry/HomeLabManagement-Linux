@@ -5,6 +5,8 @@ Mirrors App/Pages/SharedExtraPages.swift.
 """
 from __future__ import annotations
 
+from PySide6.QtGui import QFontDatabase
+
 from PySide6.QtWidgets import (QVBoxLayout, QHBoxLayout, QLineEdit, QPushButton, QLabel,
                                  QListWidget, QListWidgetItem, QTextEdit, QScrollArea, QWidget)
 
@@ -41,7 +43,7 @@ class ConsolePage(SessionPage):
     @staticmethod
     def _mono_font():
         from PySide6.QtGui import QFont
-        f = QFont("Consolas")
+        f = QFontDatabase.systemFont(QFontDatabase.FixedFont)
         f.setPointSize(10)
         return f
 
@@ -105,7 +107,7 @@ class LogsPage(SessionPage):
         self.text = QTextEdit()
         self.text.setReadOnly(True)
         from PySide6.QtGui import QFont
-        f = QFont("Consolas")
+        f = QFontDatabase.systemFont(QFontDatabase.FixedFont)
         f.setPointSize(9)
         self.text.setFont(f)
         lay.addWidget(self.text, 1)

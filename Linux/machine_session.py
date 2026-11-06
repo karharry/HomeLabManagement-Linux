@@ -107,7 +107,7 @@ class MachineSession(QObject):
 
     @property
     def effective_ssh_port(self) -> int:
-        return self.machine.sshPort if self.kind == MachineKind.truenas else self.machine.port
+        return self.machine.sshPort if self.kind in (MachineKind.truenas, MachineKind.proxmox) else self.machine.port
 
     @property
     def alerts(self) -> list[AlertItem]:
@@ -297,6 +297,9 @@ def make_session(machine: Machine) -> MachineSession:
     if machine.kind == MachineKind.windows:
         from windows_session import WindowsSession
         return WindowsSession(machine)
+    if machine.kind == MachineKind.proxmox:
+        from proxmox_session import ProxmoxSession
+        return ProxmoxSession(machine)
     if machine.kind == MachineKind.opnsense:
         from opnsense_session import OPNsenseSession
         return OPNsenseSession(machine)

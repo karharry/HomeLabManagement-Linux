@@ -38,6 +38,9 @@ from pages_mac_extra import MacStartupPage, MacSoftwarePage
 from pages_vpn import VPNPage
 from pages_opnsense import OPNsenseNetworkPage, OPNsenseDHCPPage, OPNsenseStaticHostsPage
 from pages_linux_extra import LocalDNSPage
+from pages_proxmox import (ProxmoxVMsPage, ProxmoxContainersPage, ProxmoxHardwarePage, ProxmoxTasksPage,
+                            ProxmoxBackupsPage, ProxmoxClusterPage, ProxmoxNetworkPage, ProxmoxFirewallPage,
+                            ProxmoxUsersPage, ProxmoxUpdatesPage)
 
 ROLE_KIND = Qt.UserRole
 ROLE_MACHINE_ID = Qt.UserRole + 1
@@ -61,8 +64,12 @@ def build_page(nav: NavItem, session) -> QWidget:
     if nav == NavItem.apps:
         return TrueNASAppsPage(session)
     if nav == NavItem.vms:
+        if kind == MachineKind.proxmox:
+            return ProxmoxVMsPage(session)
         return TrueNASVMsPage(session) if kind == MachineKind.truenas else LinuxVMsPage(session)
     if nav == NavItem.containers:
+        if kind == MachineKind.proxmox:
+            return ProxmoxContainersPage(session)
         return TrueNASContainersPage(session) if kind == MachineKind.truenas else ContainersPage(session)
     if nav == NavItem.fan:
         return TrueNASFanPage(session)
@@ -83,12 +90,16 @@ def build_page(nav: NavItem, session) -> QWidget:
     if nav == NavItem.console:
         return ConsolePage(session)
     if nav == NavItem.users:
+        if kind == MachineKind.proxmox:
+            return ProxmoxUsersPage(session)
         return TrueNASUsersPage(session) if kind == MachineKind.truenas else UsersPage(session)
     if nav == NavItem.logs:
         return WindowsEventLogPage(session) if kind == MachineKind.windows else LogsPage(session)
     if nav == NavItem.updates:
         if kind == MachineKind.windows:
             return WindowsUpdatesPage(session)
+        if kind == MachineKind.proxmox:
+            return ProxmoxUpdatesPage(session)
         if kind == MachineKind.truenas:
             return TrueNASUpdatesPage(session)
         return UpdatesPage(session)
@@ -105,6 +116,8 @@ def build_page(nav: NavItem, session) -> QWidget:
     if nav == NavItem.shares:
         return TrueNASSharesPage(session)
     if nav == NavItem.network:
+        if kind == MachineKind.proxmox:
+            return ProxmoxNetworkPage(session)
         return OPNsenseNetworkPage(session) if kind == MachineKind.opnsense else TrueNASNetworkPage(session)
     if nav == NavItem.data_protection:
         return TrueNASDataProtectionPage(session)
@@ -116,6 +129,16 @@ def build_page(nav: NavItem, session) -> QWidget:
         return LocalDNSPage(session)
     if nav == NavItem.dnsmasq_hosts:
         return OPNsenseStaticHostsPage(session)
+    if nav == NavItem.hardware_info:
+        return ProxmoxHardwarePage(session)
+    if nav == NavItem.tasks:
+        return ProxmoxTasksPage(session)
+    if nav == NavItem.backups:
+        return ProxmoxBackupsPage(session)
+    if nav == NavItem.cluster:
+        return ProxmoxClusterPage(session)
+    if nav == NavItem.firewall:
+        return ProxmoxFirewallPage(session)
     return QLabel(f"Unimplemented page: {nav.value}")
 
 
