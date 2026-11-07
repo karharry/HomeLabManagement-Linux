@@ -352,6 +352,8 @@ $wu=@()
 try{$q=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher().Search('IsInstalled=0 and IsHidden=0');foreach($u in $q.Updates){$wu+=[pscustomobject]@{title=$u.Title;kb=($u.KBArticleIDs -join ',');sev=[string]$u.MsrcSeverity}};$ok=1}catch{$ok=0}
 Sx WUPENDING $wu
 Sx WUOK ([pscustomobject]@{ok=$ok})
+$rb=[bool](Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
+Sx WUREBOOT ([pscustomobject]@{reboot=$rb})
 $wg=''
 try{$wg=(& winget upgrade --accept-source-agreements --disable-interactivity 2>&1|Out-String -Width 300)}catch{}
 Sx WINGET ([pscustomobject]@{text=$wg})
@@ -380,6 +382,42 @@ def parse_winget_upgrade(text: str) -> list[dict]:
         if name and new:
             out.append(dict(name=name, id=wid, cur=cur, new=new))
     return out
+
+
+# Windows Update can't install from a remote (SSH) session — the Update Agent refuses with "access
+# denied" — so the install runs as a one-shot scheduled task under SYSTEM, which logs its progress.
+WU_DIR = r"C:\ProgramData\HomeLabManagement"
+WU_INSTALL_SCRIPT = PRELUDE + r"""
+$dir='C:\ProgramData\HomeLabManagement'
+New-Item -ItemType Directory -Force $dir | Out-Null
+$task=@'
+$log='C:\ProgramData\HomeLabManagement\wu-install.log'
+"[started] $(Get-Date)" | Out-File $log
+try{
+ $s=New-Object -ComObject Microsoft.Update.Session
+ $r=$s.CreateUpdateSearcher().Search('IsInstalled=0 and IsHidden=0')
+ if($r.Updates.Count -eq 0){"nothing to install" | Out-File $log -Append}
+ else{
+  $c=New-Object -ComObject Microsoft.Update.UpdateColl
+  foreach($u in $r.Updates){if(-not $u.EulaAccepted){$u.AcceptEula()};[void]$c.Add($u)}
+  $d=$s.CreateUpdateDownloader();$d.Updates=$c;$dr=$d.Download();"download result code: $($dr.ResultCode)" | Out-File $log -Append
+  $i=$s.CreateUpdateInstaller();$i.Updates=$c;$ir=$i.Install()
+  for($k=0;$k -lt $c.Count;$k++){"$($c.Item($k).Title): result $($ir.GetUpdateResult($k).ResultCode)" | Out-File $log -Append}
+  "install result code: $($ir.ResultCode); reboot required: $($ir.RebootRequired)" | Out-File $log -Append
+ }
+}catch{"error: $_" | Out-File $log -Append}
+"[finished] $(Get-Date)" | Out-File $log -Append
+'@
+Set-Content -Path "$dir\wu-install.ps1" -Value $task -Encoding UTF8
+$a=schtasks /Create /TN HomeLabWU /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dir\wu-install.ps1" /SC ONCE /ST 00:00 /RU SYSTEM /RL HIGHEST /F 2>&1|Out-String
+$b=schtasks /Run /TN HomeLabWU 2>&1|Out-String
+Write-Output "##OUT"; Write-Output $a; Write-Output $b
+'##END'
+"""
+
+WINGET_UPGRADE_SCRIPT = r"""
+try{ & winget upgrade --all --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1|Out-String -Width 200 }catch{ "winget isn't available to this SSH user: $_" }
+"""
 
 
 def event_log_script(unit: str) -> str:
@@ -674,6 +712,8 @@ def _parse_quser(text: str) -> list[LoggedInUser]:
 
 
 class WindowsSession(MachineSession):
+    can_install_updates = True
+
     def __init__(self, machine: Machine):
         super().__init__(machine)
         self._runner = SSHRunner()
@@ -1015,11 +1055,40 @@ class WindowsSession(MachineSession):
             for g in parse_winget_upgrade((_rows(sec.get("WINGET")) or [{}])[0].get("text", "")):
                 items.append(UpdateItem(id=f"winget-{g['id']}", name=g["name"],
                                         newVersion=f"{g['cur']} → {g['new']}", isSecurity=False, source="winget"))
+            self.reboot_required = bool((_rows(sec.get("WUREBOOT")) or [{}])[0].get("reboot"))
             wu_ok = (_rows(sec.get("WUOK")) or [{}])[0].get("ok")
             self.updates_error = None if wu_ok else "Windows Update couldn't be queried over SSH."
             self.updates = items
             self.updates_checked = True
         self.submit(do, "updates")
+
+    def update_warning(self) -> str:
+        return ("Windows updates install in the background as a system task (progress is logged in "
+                "C:\\ProgramData\\HomeLabManagement\\wu-install.log); the PC is not restarted automatically.")
+
+    def upgrade_all(self, on_done):
+        on_done = self._main_thread(on_done)
+
+        def do():
+            parts = []
+            sw = [u for u in self.updates if u.source == "winget"]
+            wu = [u for u in self.updates if u.source == "Windows Update"]
+            if sw:
+                try:
+                    parts.append("== winget ==\n" + self._runner.ps(WINGET_UPGRADE_SCRIPT, self._ssh(), timeout=3600).strip())
+                except Exception as e:
+                    parts.append(f"== winget ==\n{e}")
+            if wu:
+                try:
+                    t = self._runner.ps(WU_INSTALL_SCRIPT, self._ssh())
+                    parts.append("== Windows Update ==\nStarted installing in the background as a system task. It can take "
+                                 "several minutes; press Check on this machine later to see what's left.\n"
+                                 "Log: C:\\ProgramData\\HomeLabManagement\\wu-install.log\n" + _sections(t).get("OUT", "").strip())
+                except Exception as e:
+                    parts.append(f"== Windows Update ==\n{e}")
+            self.refresh_updates()
+            on_done("\n\n".join(parts) or "Nothing to install.")
+        self.submit(do)
 
     def refresh_windows_updates(self):
         def do():

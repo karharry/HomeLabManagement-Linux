@@ -658,6 +658,8 @@ class GamingLinuxSession(LinuxSession):
                     for it in _parse_pacman_updates(t):
                         it.source = "pacman"
                         items.append(it)
+                self.reboot_required = "yes" in self._runner.sh(
+                    "[ -e /run/ostree/staged-deployment ] && echo yes", self._ssh())
                 fp = self._runner.sh("flatpak remote-ls --updates --columns=application,version 2>/dev/null",
                                      self._ssh())
                 for line in fp.splitlines():
@@ -681,7 +683,7 @@ class GamingLinuxSession(LinuxSession):
             else:
                 cmd = "pacman -Syu --noconfirm 2>&1; flatpak update -y --noninteractive 2>&1"
             try:
-                out = self._runner.sh(cmd, self._ssh(), sudo=True, merge=True)
+                out = self._runner.sh(cmd, self._ssh(), sudo=True, merge=True, timeout=3600)
             except Exception as e:
                 out = str(e)
             self.refresh_updates()

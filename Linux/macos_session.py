@@ -624,10 +624,9 @@ class MacSession(MachineSession):
         self.submit(do, "software")
 
     # -- Updates --
-    def installable_updates(self):
-        # Only Homebrew items can be installed from here; macOS system updates (softwareupdate) can need a
-        # restart and the volume owner's password on Apple silicon, so they stay manual.
-        return [u for u in self.updates if u.source != "macOS"]
+    def update_warning(self) -> str:
+        return ("macOS system updates are installed with softwareupdate and may restart this Mac automatically "
+                "(it needs the SSH user to be an admin and the volume owner on Apple silicon).")
 
     def refresh_updates(self):
         def do():
@@ -644,16 +643,29 @@ class MacSession(MachineSession):
 
     def upgrade_all(self, on_done):
         on_done = self._main_thread(on_done)
+
         def do():
-            try:
-                out = self._runner.sh("brew upgrade 2>&1", self._ssh(), sudo=False, merge=True)
-            except Exception:
-                out = "Homebrew isn't installed, or the upgrade failed."
-            if "command not found" in out:
-                out = "Homebrew isn't installed on this Mac (looked in /opt/homebrew and /usr/local)."
+            from ssh_runner import quote
+            parts = []
+            brew = [u for u in self.updates if u.source.startswith("Homebrew")]
+            osu = [u for u in self.updates if u.source == "macOS"]
+            if brew:
+                out = self._runner.sh("brew upgrade 2>&1", self._ssh(), sudo=False, merge=True, timeout=3600)
+                if "command not found" in out:
+                    out = "Homebrew isn't installed on this Mac (looked in /opt/homebrew and /usr/local)."
+                parts.append("== Homebrew ==\n" + out)
+            ssh = self._ssh()
+            for u in osu:
+                # --user/--stdinpass lets Apple silicon authorize the install as the volume owner over SSH.
+                cmd = (f"printf '%s\\n' {quote(ssh.password)} | softwareupdate --install {quote(u.name)} "
+                       f"--agree-to-license --restart --user {quote(ssh.user)} --stdinpass 2>&1")
+                try:
+                    out = self._runner.sh(cmd, ssh, sudo=True, merge=True, timeout=3600)
+                except Exception as e:
+                    out = f"{e} (the Mac may be restarting to finish the update)"
+                parts.append(f"== {u.name} ==\n" + out)
             self.refresh_updates()
-            on_done("Note: macOS system updates still need “softwareupdate -i -a” run manually (it can "
-                     "require a restart). This ran “brew upgrade” for Homebrew packages:\n\n" + out)
+            on_done("\n\n".join(parts) or "Nothing to install.")
         self.submit(do)
 
     # -- Logs --

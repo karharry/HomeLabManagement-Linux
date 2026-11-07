@@ -241,6 +241,10 @@ class ProxmoxSession(MachineSession):
         self._prev_net: Optional[tuple] = None
 
     # -- plumbing --
+    def update_warning(self) -> str:
+        return ("Running guests keep running, but a new kernel/QEMU needs the node rebooted to take effect "
+                "(plan around your VMs).")
+
     @property
     def can_install_updates(self) -> bool:
         return self.machine.sshEnabled
@@ -769,8 +773,11 @@ class ProxmoxSession(MachineSession):
                         "`apt dist-upgrade` from here, or use Node → Updates → Upgrade in the web UI.")
                 return
             try:
-                out = self._runner.sh("export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get -y dist-upgrade",
-                                      self._ssh(), sudo=True, merge=True)
+                out = self._runner.sh("export DEBIAN_FRONTEND=noninteractive; apt-get update && "
+                                      "apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade; "
+                                      "[ -e /var/run/reboot-required ] && echo '*** A reboot is required to finish this update.'",
+                                      self._ssh(), sudo=True, merge=True, timeout=3600)
+                self.reboot_required = "reboot is required" in out
             except Exception as e:
                 out = str(e)
             self.refresh_updates()

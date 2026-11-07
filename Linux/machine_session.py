@@ -32,6 +32,7 @@ class MachineSession(QObject):
 
     HISTORY_LENGTH = 90
     can_install_updates = False  # True when upgrade_all() really installs from here
+    reboot_required = False      # set by update checks/installs when a restart is needed to finish
 
     def __init__(self, machine: Machine):
         super().__init__()
@@ -229,6 +230,10 @@ class MachineSession(QObject):
 
     def refresh_updates(self):
         pass
+
+    def update_warning(self) -> str:
+        """Extra sentence for the install-confirmation dialog (restarts, connectivity risk, ...)."""
+        return ""
 
     def installable_updates(self) -> list:
         """The pending updates upgrade_all() would actually install (a subset of `updates` for some kinds)."""

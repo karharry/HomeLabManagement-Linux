@@ -18,17 +18,7 @@ AUTO_EXPAND_LIMIT = 8
 
 
 def install_hint(session) -> str:
-    k = session.kind
-    if k == MachineKind.windows:
-        return "Windows updates are installed from Windows Update on the PC itself."
-    if k == MachineKind.opnsense:
-        return "Firmware updates are applied in System ▸ Firmware in the OPNsense web UI (not from here, on purpose)."
-    if k == MachineKind.truenas:
-        return "Install TrueNAS updates from its web UI (they may need a reboot)."
-    if k == MachineKind.macos:
-        return ("macOS system updates aren't installed from here (they can need a restart and an admin password): "
-                "run “sudo softwareupdate -i -a” on the Mac or use System Settings ▸ Software Update.")
-    if k == MachineKind.proxmox:
+    if session.kind == MachineKind.proxmox:
         return "Enable SSH for this machine (Edit) to install updates from here, or use the Proxmox web UI."
     return "Installing updates from here isn't available for this machine."
 
@@ -165,6 +155,17 @@ class AvailableUpdatesPage(QWidget):
             ok = QLabel("✓ Up to date")
             ok.setStyleSheet(f"color: {sch.success};")
             card.add(ok)
+        if s.reboot_required:
+            row = QHBoxLayout()
+            rb = QLabel("⚠ A restart is needed to finish the updates.")
+            rb.setStyleSheet(f"color: {sch.warning};")
+            rbtn = QPushButton("Restart…")
+            rbtn.clicked.connect(lambda _, ss=s: self._reboot(ss))
+            row.addWidget(rb, 1)
+            row.addWidget(rbtn)
+            rw = QWidget()
+            rw.setLayout(row)
+            card.add(rw)
         if getattr(s, "updates_error", None):
             err = QLabel(s.updates_error)
             err.setStyleSheet(f"color: {sch.warning};")
@@ -230,10 +231,16 @@ class AvailableUpdatesPage(QWidget):
             self.model.updates_changed.emit()
         s.upgrade_all(done)
 
+    def _reboot(self, s):
+        if QMessageBox.warning(self, f"Restart {s.display_name}?",
+                               f"{s.display_name} will restart now. Anything running on it will be interrupted.",
+                               QMessageBox.Ok | QMessageBox.Cancel) == QMessageBox.Ok:
+            s.reboot()
+
     def _update_one(self, s):
         if QMessageBox.question(self, f"Update {s.display_name}?",
                                 f"Install {uo.installable_count(s)} pending update(s) on {s.display_name} now?\n\n"
-                                "Some updates may need a reboot afterwards.",
+                                + (s.update_warning() or "Some updates may need a reboot afterwards."),
                                 QMessageBox.Ok | QMessageBox.Cancel) != QMessageBox.Ok:
             return
         self._run_update(s, lambda out, ss=s: _show_output(self, f"Update — {ss.display_name}", out or "Done."))
@@ -244,7 +251,10 @@ class AvailableUpdatesPage(QWidget):
             return
         names = "\n".join(f"  • {s.display_name} ({uo.installable_count(s)})" for s in targets)
         skipped = [s.display_name for s in self._sessions() if uo.count_for(s) > uo.installable_count(s)]
-        extra = (f"\n\nNot included (install on the machine / its web UI): {', '.join(skipped)}." if skipped else "")
+        warns = "".join(f"\n  {s.display_name}: {s.update_warning()}" for s in targets if s.update_warning())
+        extra = (f"\n\nHeads-up:{warns}" if warns else "")
+        if skipped:
+            extra += f"\n\nNot included (nothing installable from here): {', '.join(skipped)}."
         if QMessageBox.question(self, "Update all machines?", f"Install pending updates on:\n{names}{extra}",
                                 QMessageBox.Ok | QMessageBox.Cancel) != QMessageBox.Ok:
             return

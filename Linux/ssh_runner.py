@@ -106,8 +106,8 @@ class SSHRunner:
         self._connected_to = s
         return client
 
-    def _exec(self, client: paramiko.SSHClient, command: str, max_bytes: int) -> str:
-        stdin, stdout, stderr = client.exec_command(command, timeout=60)
+    def _exec(self, client: paramiko.SSHClient, command: str, max_bytes: int, timeout: float = 60) -> str:
+        stdin, stdout, stderr = client.exec_command(command, timeout=timeout)
         chunks = []
         total = 0
         for chunk in iter(lambda: stdout.read(65536), b""):
@@ -119,7 +119,8 @@ class SSHRunner:
         return b"".join(chunks).decode("utf-8", errors="replace")
 
     def sh(self, script: str, s: SSHSettings, sudo: bool = False, merge: bool = False,
-           max_bytes: int = 4 * 1024 * 1024) -> str:
+           max_bytes: int = 4 * 1024 * 1024, timeout: float = 60) -> str:
+        """`timeout` is the per-read idle limit; installs (apt dist-upgrade, softwareupdate) pass a large one."""
         try:
             client = self._ensure_client(s)
             b64 = base64.b64encode(script.encode("utf-8")).decode("ascii")
@@ -129,7 +130,7 @@ class SSHRunner:
             else:
                 command = run
             redirect = "2>&1" if merge else "2>/dev/null"
-            return self._exec(client, f"({command}) {redirect}; true", max_bytes)
+            return self._exec(client, f"({command}) {redirect}; true", max_bytes, timeout)
         except SSHError:
             self.close()
             raise
@@ -137,11 +138,11 @@ class SSHRunner:
             self.close()
             raise SSHError(f"SSH error: {e}")
 
-    def ps(self, script: str, s: SSHSettings, max_bytes: int = 8 * 1024 * 1024) -> str:
+    def ps(self, script: str, s: SSHSettings, max_bytes: int = 8 * 1024 * 1024, timeout: float = 60) -> str:
         try:
             client = self._ensure_client(s)
             command = ps_command(script)
-            return self._exec(client, command, max_bytes)
+            return self._exec(client, command, max_bytes, timeout)
         except SSHError:
             self.close()
             raise

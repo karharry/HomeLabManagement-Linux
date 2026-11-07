@@ -296,6 +296,8 @@ VPN_PREFIX = "ix-homelab-vpn-"
 
 
 class TrueNASSession(MachineSession):
+    can_install_updates = True
+
     def __init__(self, machine: Machine):
         super().__init__(machine)
         self._client: Optional[TrueNASClient] = None
@@ -1055,13 +1057,54 @@ done
     def refresh_updates(self):
         self.refresh_update_status()
 
+    def update_warning(self) -> str:
+        return ("TrueNAS applies the update to a new boot environment; shares and apps stay up until you reboot "
+                "into it. Don't interrupt it.")
+
+    def upgrade_all(self, on_done):
+        on_done = self._main_thread(on_done)
+
+        def do():
+            c = self._client
+            if not c:
+                on_done("Not connected to TrueNAS.")
+                return
+            if self.update_status and "reboot required" in self.update_status.lower():
+                on_done("An update is already installed and waiting for a reboot — reboot TrueNAS to finish it.")
+                return
+            try:
+                jid = c.call_raw("update.run", [{"reboot": False}], timeout=60)
+            except Exception as e:
+                on_done(f"TrueNAS rejected the update request: {e}\n\nIf this release changed the update API, "
+                        "start the update from the TrueNAS web UI instead.")
+                return
+            import time as _t
+            deadline = _t.time() + 3600
+            state, detail = "RUNNING", ""
+            while _t.time() < deadline and state in ("RUNNING", "WAITING"):
+                _t.sleep(5)
+                try:
+                    jobs = c.call_raw("core.get_jobs", [[["id", "=", jid]]], timeout=30) or []
+                except Exception:
+                    continue
+                if jobs:
+                    j = jobs[0]
+                    state = j.get("state", state)
+                    detail = (j.get("progress") or {}).get("description") or detail
+                    if state in ("FAILED", "ABORTED"):
+                        detail = j.get("error") or detail
+            self.refresh_update_status()
+            on_done(f"Update job {state}. {detail}".strip() + ("\nReboot TrueNAS to boot into the new version." if state == "SUCCESS" else ""))
+        self.submit(do)
+
     def _sync_updates_list(self):
         from linux_session import UpdateItem
         st = (self.update_status or "").lower()
+        self.reboot_required = "reboot required" in st
         if "available" in st:
             self.updates = [UpdateItem(id="truenas-os", name="TrueNAS " + (self.update_version or "update"),
                                        newVersion=self.update_version or "", isSecurity=False, source="TrueNAS")]
-        elif "reboot required" in st:
+        elif self.reboot_required:
             self.updates = [UpdateItem(id="truenas-reboot", name="TrueNAS: reboot to finish an update",
                                        newVersion="", isSecurity=False, source="TrueNAS")]
         else:

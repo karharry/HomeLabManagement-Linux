@@ -42,8 +42,8 @@ def test_kind_install_flags():
     from machine_session import make_session
     assert make_session(Machine(kind=MachineKind.debian, host="h", user="u")).can_install_updates
     assert make_session(Machine(kind=MachineKind.bazzite, host="h", user="u")).can_install_updates
-    assert not make_session(Machine(kind=MachineKind.windows, host="h", user="u")).can_install_updates
-    assert not make_session(Machine(kind=MachineKind.opnsense, host="h", user="u")).can_install_updates
+    assert make_session(Machine(kind=MachineKind.windows, host="h", user="u")).can_install_updates
+    assert make_session(Machine(kind=MachineKind.opnsense, host="h", user="u")).can_install_updates
     p = make_session(Machine(kind=MachineKind.proxmox, host="h", user="u"))
     assert not p.can_install_updates
     p.machine.sshEnabled = True
@@ -101,14 +101,12 @@ def test_update_tick_checks_unchecked_online_machines(monkeypatch):
     assert a.id not in m.checking_updates
 
 
-def test_mac_only_homebrew_items_are_installable_and_runner_adds_brew_path():
+def test_mac_runner_adds_brew_path_and_everything_installs():
     from machine_session import make_session
     import macos_session as ms
     s = make_session(Machine(kind=MachineKind.macos, host="h", user="u"))
     s.updates = [U("macOS 27.3 Beta", src="macOS"), U("wget", src="Homebrew"), U("iterm2", src="Homebrew Cask")]
-    assert [u.name for u in s.installable_updates()] == ["wget", "iterm2"] and uo.installable_count(s) == 2
-    s.updates = [U("macOS 27.3 Beta", src="macOS")]
-    assert uo.installable_count(s) == 0
+    assert uo.installable_count(s) == 3 and "restart" in s.update_warning()
     seen = []
     from ssh_runner import SSHRunner
     orig = SSHRunner.sh
@@ -118,7 +116,16 @@ def test_mac_only_homebrew_items_are_installable_and_runner_adds_brew_path():
     finally:
         SSHRunner.sh = orig
     assert seen[0].startswith('export PATH="/opt/homebrew/bin') and seen[0].endswith("brew outdated")
-    # Linux boxes: everything pending is installable
+
+
+def test_os_install_capability_flags_and_scripts_fit():
+    from machine_session import make_session
+    from ssh_runner import ps_command
+    import windows_session as w
+    for kind in (MachineKind.windows, MachineKind.truenas, MachineKind.opnsense, MachineKind.macos, MachineKind.debian):
+        s = make_session(Machine(kind=kind, host="h", user="u"))
+        assert s.can_install_updates and s.update_warning() != "" or kind == MachineKind.windows and s.update_warning()
+    assert len(ps_command(w.WU_INSTALL_SCRIPT)) < 8000 and "schtasks /Create" in w.WU_INSTALL_SCRIPT
     d = make_session(Machine(kind=MachineKind.debian, host="h", user="u"))
     d.updates = [U("curl")]
     assert uo.installable_count(d) == 1

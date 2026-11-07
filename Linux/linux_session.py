@@ -534,6 +534,9 @@ class LinuxSession(MachineSession):
         self._containers_active = False
         self._last_container_load_time = 0.0
 
+    def update_warning(self) -> str:
+        return "Kernel and system updates may need a reboot afterwards."
+
     @property
     def consoleIsAvailable(self):
         return True
@@ -1165,11 +1168,14 @@ class LinuxSession(MachineSession):
     def refresh_updates(self):
         def do():
             from core import MachineKind
-            cmd = "pacman -Qu 2>/dev/null" if self.machine.kind == MachineKind.arch else "apt list --upgradable 2>/dev/null | tail -n +2"
+            cmd = ("pacman -Qu 2>/dev/null" if self.machine.kind == MachineKind.arch else
+                   "apt list --upgradable 2>/dev/null | tail -n +2; echo '---RB---'; [ -e /var/run/reboot-required ] && echo yes")
             try:
                 t = self._runner.sh(cmd, self._ssh())
             except Exception:
                 return
+            t, _, rb = t.partition("---RB---")
+            self.reboot_required = "yes" in rb
             self.updates = _parse_pacman_updates(t) if self.machine.kind == MachineKind.arch else _parse_apt_updates(t)
             self.updates_checked = True
         self.submit(do, "updates")
@@ -1178,10 +1184,13 @@ class LinuxSession(MachineSession):
         on_done = self._main_thread(on_done)
         def do():
             from core import MachineKind
-            cmd = ("pacman -Syu --noconfirm" if self.machine.kind == MachineKind.arch else
-                   "export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get -y upgrade")
+            flatpak = "; command -v flatpak >/dev/null 2>&1 && flatpak update -y --noninteractive 2>&1"
+            cmd = ("pacman -Syu --noconfirm 2>&1" + flatpak if self.machine.kind == MachineKind.arch else
+                   "export DEBIAN_FRONTEND=noninteractive; apt-get update && "
+                   "apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade" + flatpak +
+                   "; [ -e /var/run/reboot-required ] && echo '*** A reboot is required to finish this update.'")
             try:
-                out = self._runner.sh(cmd, self._ssh(), sudo=True, merge=True)
+                out = self._runner.sh(cmd, self._ssh(), sudo=True, merge=True, timeout=3600)
             except Exception as e:
                 out = str(e)
             self.refresh_updates()

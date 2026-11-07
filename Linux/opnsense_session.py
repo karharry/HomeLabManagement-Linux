@@ -154,6 +154,8 @@ def _bool_running(v: Any) -> bool:
 
 
 class OPNsenseSession(MachineSession):
+    can_install_updates = True
+
     def __init__(self, machine: Machine):
         super().__init__(machine)
         self.interfaces: list[OPNInterface] = []
@@ -505,6 +507,7 @@ class OPNsenseSession(MachineSession):
                 return
             status = _str(fw, "status")
             self.firmware_status_text = status or None
+            self.reboot_required = str(_first(fw, "needs_reboot", default="0")) in ("1", "true", "True")
             new_version = _str(fw, "new_version", "product_version_new")
             packages = _first(fw, "new_packages", "upgrade_packages") or []
             updates = []
@@ -520,10 +523,37 @@ class OPNsenseSession(MachineSession):
             self.updates_checked = True
         self.submit(do, "updates")
 
+    def update_warning(self) -> str:
+        return ("This applies firmware/package updates on the firewall. Kernel/base updates make OPNsense reboot, "
+                "which drops your internet and VPNs for a few minutes. Make sure you can reach it locally.")
+
     def upgrade_all(self, on_done):
-        on_done("Applying firmware/package updates remotely isn't offered here — a failed or "
-                "interrupted firewall update can leave the box unreachable. Use System > Firmware in "
-                "the OPNsense web UI, on-site or over a connection you trust.")
+        on_done = self._main_thread(on_done)
+
+        def do():
+            import time as _t
+            c = self._client()
+            try:
+                c.post("core/firmware/update")
+            except Exception as e:
+                on_done(f"OPNsense rejected the update request: {e}")
+                return
+            log, status = "", ""
+            deadline = _t.time() + 3600
+            while _t.time() < deadline:
+                _t.sleep(5)
+                try:
+                    st = c.get("core/firmware/upgradestatus") or {}
+                except Exception:
+                    # The firewall going away mid-update is normal when it reboots into the new version.
+                    log += "\n(lost contact with the firewall — it is probably rebooting to finish the update)"
+                    break
+                status, log = _str(st, "status"), _str(st, "log") or log
+                if status in ("done", "error", "reboot"):
+                    break
+            self.refresh_updates()
+            on_done(f"Update status: {status or 'unknown'}\n\n{log}".strip())
+        self.submit(do)
 
     # -- Dashboard power actions --
     def reboot(self):
