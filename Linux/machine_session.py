@@ -230,6 +230,10 @@ class MachineSession(QObject):
     def refresh_updates(self):
         pass
 
+    def installable_updates(self) -> list:
+        """The pending updates upgrade_all() would actually install (a subset of `updates` for some kinds)."""
+        return list(self.updates) if self.can_install_updates else []
+
     def upgrade_all(self, on_done):
         on_done("Installing updates isn't offered for this machine from here.")
 

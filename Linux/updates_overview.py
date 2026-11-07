@@ -53,3 +53,8 @@ def total_count(sessions) -> int:
 
 def can_install(session) -> bool:
     return bool(getattr(session, "can_install_updates", False))
+
+
+def installable_count(session) -> int:
+    fn = getattr(session, "installable_updates", None)
+    return len(fn()) if fn else 0

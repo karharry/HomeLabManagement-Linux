@@ -25,6 +25,9 @@ def install_hint(session) -> str:
         return "Firmware updates are applied in System ▸ Firmware in the OPNsense web UI (not from here, on purpose)."
     if k == MachineKind.truenas:
         return "Install TrueNAS updates from its web UI (they may need a reboot)."
+    if k == MachineKind.macos:
+        return ("macOS system updates aren't installed from here (they can need a restart and an admin password): "
+                "run “sudo softwareupdate -i -a” on the Mac or use System Settings ▸ Software Update.")
     if k == MachineKind.proxmox:
         return "Enable SSH for this machine (Edit) to install updates from here, or use the Proxmox web UI."
     return "Installing updates from here isn't available for this machine."
@@ -106,8 +109,7 @@ class AvailableUpdatesPage(QWidget):
             self.summary.setText(f"{total} pending update(s) on {pending} of {len(sessions)} machine(s)" if total
                                  else f"Everything is up to date across {len(sessions)} machine(s)")
         self.update_all_btn.setVisible(self.machine_id is None)
-        self.update_all_btn.setEnabled(any(uo.can_install(s) and uo.count_for(s) and s.id not in self._busy
-                                           for s in sessions))
+        self.update_all_btn.setEnabled(any(uo.installable_count(s) and s.id not in self._busy for s in sessions))
         self.check_btn.setEnabled(not any(s.id in self.model.checking_updates for s in sessions))
 
         inner = QWidget()
@@ -141,7 +143,8 @@ class AvailableUpdatesPage(QWidget):
         chk.setEnabled(not checking and s.is_configured)
         chk.clicked.connect(lambda _, ss=s: self.model.check_updates(ss))
         head.addWidget(chk)
-        if uo.can_install(s) and n:
+        ic = uo.installable_count(s)
+        if ic:
             busy = s.id in self._busy
             up = QPushButton("Updating…" if busy else "Update")
             up.setEnabled(not busy)
@@ -173,7 +176,7 @@ class AvailableUpdatesPage(QWidget):
             items = [r for r in rows if r.category == cat]
             if items:
                 card.add(self._category(s, cat, items))
-        if n and not uo.can_install(s):
+        if n and uo.installable_count(s) < n:
             hint = QLabel(install_hint(s))
             hint.setWordWrap(True)
             hint.setStyleSheet("color: palette(mid); font-size: 12px;")
@@ -229,18 +232,18 @@ class AvailableUpdatesPage(QWidget):
 
     def _update_one(self, s):
         if QMessageBox.question(self, f"Update {s.display_name}?",
-                                f"Install all {uo.count_for(s)} pending update(s) on {s.display_name} now?\n\n"
+                                f"Install {uo.installable_count(s)} pending update(s) on {s.display_name} now?\n\n"
                                 "Some updates may need a reboot afterwards.",
                                 QMessageBox.Ok | QMessageBox.Cancel) != QMessageBox.Ok:
             return
         self._run_update(s, lambda out, ss=s: _show_output(self, f"Update — {ss.display_name}", out or "Done."))
 
     def _update_all(self):
-        targets = [s for s in self._sessions() if uo.can_install(s) and uo.count_for(s) and s.id not in self._busy]
+        targets = [s for s in self._sessions() if uo.installable_count(s) and s.id not in self._busy]
         if not targets:
             return
-        names = "\n".join(f"  • {s.display_name} ({uo.count_for(s)})" for s in targets)
-        skipped = [s.display_name for s in self._sessions() if uo.count_for(s) and not uo.can_install(s)]
+        names = "\n".join(f"  • {s.display_name} ({uo.installable_count(s)})" for s in targets)
+        skipped = [s.display_name for s in self._sessions() if uo.count_for(s) > uo.installable_count(s)]
         extra = (f"\n\nNot included (install on the machine / its web UI): {', '.join(skipped)}." if skipped else "")
         if QMessageBox.question(self, "Update all machines?", f"Install pending updates on:\n{names}{extra}",
                                 QMessageBox.Ok | QMessageBox.Cancel) != QMessageBox.Ok:

@@ -99,3 +99,26 @@ def test_update_tick_checks_unchecked_online_machines(monkeypatch):
     assert calls == [1] and a.id in m.checking_updates
     s.updated.emit("updates")
     assert a.id not in m.checking_updates
+
+
+def test_mac_only_homebrew_items_are_installable_and_runner_adds_brew_path():
+    from machine_session import make_session
+    import macos_session as ms
+    s = make_session(Machine(kind=MachineKind.macos, host="h", user="u"))
+    s.updates = [U("macOS 27.3 Beta", src="macOS"), U("wget", src="Homebrew"), U("iterm2", src="Homebrew Cask")]
+    assert [u.name for u in s.installable_updates()] == ["wget", "iterm2"] and uo.installable_count(s) == 2
+    s.updates = [U("macOS 27.3 Beta", src="macOS")]
+    assert uo.installable_count(s) == 0
+    seen = []
+    from ssh_runner import SSHRunner
+    orig = SSHRunner.sh
+    SSHRunner.sh = lambda self, script, st, *a, **k: seen.append(script) or ""
+    try:
+        ms._MacRunner().sh("brew outdated", None)
+    finally:
+        SSHRunner.sh = orig
+    assert seen[0].startswith('export PATH="/opt/homebrew/bin') and seen[0].endswith("brew outdated")
+    # Linux boxes: everything pending is installable
+    d = make_session(Machine(kind=MachineKind.debian, host="h", user="u"))
+    d.updates = [U("curl")]
+    assert uo.installable_count(d) == 1

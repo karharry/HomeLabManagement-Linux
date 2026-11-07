@@ -327,10 +327,20 @@ def _parse_who(text: str) -> list[LoggedInUser]:
     return out
 
 
+# Non-interactive SSH shells on macOS don't have Homebrew on PATH (it's added by login-shell profiles),
+# so `brew` looked "not installed" to every script. Prepend its usual locations to everything we run.
+BREW_PATH = 'export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:$PATH"\n'
+
+
+class _MacRunner(SSHRunner):
+    def sh(self, script: str, s, *args, **kwargs):
+        return super().sh(BREW_PATH + script, s, *args, **kwargs)
+
+
 class MacSession(MachineSession):
     def __init__(self, machine: Machine):
         super().__init__(machine)
-        self._runner = SSHRunner()
+        self._runner = _MacRunner()
         self._prev_net: Optional[tuple] = None
         self.has_docker = False
         self.has_tailscale = False
@@ -614,6 +624,11 @@ class MacSession(MachineSession):
         self.submit(do, "software")
 
     # -- Updates --
+    def installable_updates(self):
+        # Only Homebrew items can be installed from here; macOS system updates (softwareupdate) can need a
+        # restart and the volume owner's password on Apple silicon, so they stay manual.
+        return [u for u in self.updates if u.source != "macOS"]
+
     def refresh_updates(self):
         def do():
             try:
@@ -634,6 +649,8 @@ class MacSession(MachineSession):
                 out = self._runner.sh("brew upgrade 2>&1", self._ssh(), sudo=False, merge=True)
             except Exception:
                 out = "Homebrew isn't installed, or the upgrade failed."
+            if "command not found" in out:
+                out = "Homebrew isn't installed on this Mac (looked in /opt/homebrew and /usr/local)."
             self.refresh_updates()
             on_done("Note: macOS system updates still need “softwareupdate -i -a” run manually (it can "
                      "require a restart). This ran “brew upgrade” for Homebrew packages:\n\n" + out)
