@@ -242,6 +242,10 @@ class ProxmoxSession(MachineSession):
 
     # -- plumbing --
     @property
+    def can_install_updates(self) -> bool:
+        return self.machine.sshEnabled
+
+    @property
     def consoleIsAvailable(self) -> bool:
         return self.machine.sshEnabled
 

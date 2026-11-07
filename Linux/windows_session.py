@@ -345,6 +345,43 @@ Sx WU ([pscustomobject]@{state=(Get-Service wuauserv -ErrorAction SilentlyContin
 """
 
 
+# Pending updates (best effort: the Windows Update Agent search can be slow or refused in a
+# non-interactive SSH session, and winget is a per-user alias that isn't always on the SSH user's PATH).
+PENDING_SCRIPT = PRELUDE + r"""
+$wu=@()
+try{$q=(New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher().Search('IsInstalled=0 and IsHidden=0');foreach($u in $q.Updates){$wu+=[pscustomobject]@{title=$u.Title;kb=($u.KBArticleIDs -join ',');sev=[string]$u.MsrcSeverity}};$ok=1}catch{$ok=0}
+Sx WUPENDING $wu
+Sx WUOK ([pscustomobject]@{ok=$ok})
+$wg=''
+try{$wg=(& winget upgrade --accept-source-agreements --disable-interactivity 2>&1|Out-String -Width 300)}catch{}
+Sx WINGET ([pscustomobject]@{text=$wg})
+'##END'
+"""
+
+
+def parse_winget_upgrade(text: str) -> list[dict]:
+    """Parses `winget upgrade`'s fixed-width table: columns are located from the header line
+    (Name  Id  Version  Available  Source) and the dashed separator beneath it."""
+    lines = [l.rstrip("\r") for l in (text or "").splitlines()]
+    hdr = next((i for i, l in enumerate(lines) if l.lstrip().startswith("Name") and "Id" in l and "Available" in l), None)
+    if hdr is None:
+        return []
+    h = lines[hdr]
+    cols = [h.index(c) for c in ("Name", "Id", "Version", "Available") if c in h]
+    if len(cols) < 4:
+        return []
+    src = h.index("Source") if "Source" in h else None
+    out = []
+    for l in lines[hdr + 2:]:
+        if not l.strip() or l.lstrip().startswith(("-", "\\", "|")) or "upgrades available" in l.lower() or len(l) < cols[3]:
+            continue
+        name, wid = l[cols[0]:cols[1]].strip(), l[cols[1]:cols[2]].strip()
+        cur, new = l[cols[2]:cols[3]].strip(), l[cols[3]:src if src else None].strip()
+        if name and new:
+            out.append(dict(name=name, id=wid, cur=cur, new=new))
+    return out
+
+
 def event_log_script(unit: str) -> str:
     filter_ = unit.strip()
     log_names = "'Application','System'" if not filter_ else pq(filter_)
@@ -957,6 +994,32 @@ class WindowsSession(MachineSession):
             self.software = sorted(out, key=lambda s: s.name.lower())
             self.software_loaded = True
         self.submit(do, "software")
+
+    def refresh_updates(self):
+        """Pending Windows Update + winget upgrades, for the Available Updates overview."""
+        def do():
+            from linux_session import UpdateItem
+            try:
+                t = self._runner.ps(PENDING_SCRIPT, self._ssh())
+            except Exception as e:
+                self.updates_error = str(e)
+                return
+            sec = _sections(t)
+            items = []
+            for r in _rows(sec.get("WUPENDING")):
+                title = _str(r, "title") or "Windows update"
+                kb = _str(r, "kb")
+                items.append(UpdateItem(id=f"wu-{kb or title}", name=title, newVersion=(f"KB{kb}" if kb else ""),
+                                        isSecurity=bool(_str(r, "sev")) or "security" in title.lower(),
+                                        source="Windows Update"))
+            for g in parse_winget_upgrade((_rows(sec.get("WINGET")) or [{}])[0].get("text", "")):
+                items.append(UpdateItem(id=f"winget-{g['id']}", name=g["name"],
+                                        newVersion=f"{g['cur']} → {g['new']}", isSecurity=False, source="winget"))
+            wu_ok = (_rows(sec.get("WUOK")) or [{}])[0].get("ok")
+            self.updates_error = None if wu_ok else "Windows Update couldn't be queried over SSH."
+            self.updates = items
+            self.updates_checked = True
+        self.submit(do, "updates")
 
     def refresh_windows_updates(self):
         def do():

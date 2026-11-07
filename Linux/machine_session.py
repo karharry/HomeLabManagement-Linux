@@ -31,6 +31,7 @@ class MachineSession(QObject):
     _invoke = Signal(object)       # carries a zero-arg callable to run on the main/GUI thread
 
     HISTORY_LENGTH = 90
+    can_install_updates = False  # True when upgrade_all() really installs from here
 
     def __init__(self, machine: Machine):
         super().__init__()
@@ -60,6 +61,11 @@ class MachineSession(QObject):
         self.last_refresh = None
         self.failed_since: Optional[float] = None  # monotonic time of the first failure in a row
         self.action_error_text: Optional[str] = None
+
+        # Pending-update data, filled by each kind's refresh_updates(); read by the Available Updates page.
+        self.updates: list = []
+        self.updates_checked = False
+        self.updates_error: Optional[str] = None
 
         self.services: list[ServiceRow] = []
         self.services_loaded = False
@@ -220,6 +226,12 @@ class MachineSession(QObject):
 
     def refresh_services(self):
         pass
+
+    def refresh_updates(self):
+        pass
+
+    def upgrade_all(self, on_done):
+        on_done("Installing updates isn't offered for this machine from here.")
 
     def refresh_processes(self):
         pass

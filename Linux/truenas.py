@@ -1052,6 +1052,22 @@ done
         self.submit(do, "dataprotection")
 
     # -- Updates --
+    def refresh_updates(self):
+        self.refresh_update_status()
+
+    def _sync_updates_list(self):
+        from linux_session import UpdateItem
+        st = (self.update_status or "").lower()
+        if "available" in st:
+            self.updates = [UpdateItem(id="truenas-os", name="TrueNAS " + (self.update_version or "update"),
+                                       newVersion=self.update_version or "", isSecurity=False, source="TrueNAS")]
+        elif "reboot required" in st:
+            self.updates = [UpdateItem(id="truenas-reboot", name="TrueNAS: reboot to finish an update",
+                                       newVersion="", isSecurity=False, source="TrueNAS")]
+        else:
+            self.updates = []
+        self.updates_checked = self.update_status is not None
+
     def refresh_update_status(self):
         def do():
             c = self._client
@@ -1081,6 +1097,7 @@ done
             err = obj.get("error") if isinstance(obj, dict) else None
             if err:
                 self.update_status = f"{self.update_status} — {err}" if self.update_status else str(err)
+            self._sync_updates_list()
         self.submit(do, "updates")
 
     # -- Users --

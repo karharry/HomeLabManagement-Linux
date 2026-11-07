@@ -508,6 +508,7 @@ class LinuxSession(MachineSession):
         self.log_lines: list[str] = []
         self.updates: list[UpdateItem] = []
         self.updates_checked = False
+        self.can_install_updates = True
         self.cron_jobs: list[str] = []
         self.timers: list[str] = []
         self.pi_temp: Optional[float] = None

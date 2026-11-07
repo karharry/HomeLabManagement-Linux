@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QObject, Signal
+import time
+
+from PySide6.QtCore import QObject, QTimer, Signal
 
 from core import Machine, MachineStore
 from machine_session import MachineSession, make_session
@@ -16,6 +18,7 @@ from machine_session import MachineSession, make_session
 class AppModel(QObject):
     machines_changed = Signal()
     selection_changed = Signal()
+    updates_changed = Signal()   # any machine's pending-update list (or checking state) changed
 
     def __init__(self):
         super().__init__()
@@ -27,6 +30,44 @@ class AppModel(QObject):
         if self.selected_id is None or self.selected_id not in self.sessions:
             self.selected_id = self.machines[0].id if self.machines else None
         self._mark_foreground()
+        self.checking_updates: set[str] = set()
+        self._last_update_check: dict[str, float] = {}
+        for s in self.sessions.values():
+            self._wire_updates(s)
+        # Re-check every machine hourly (and any that haven't been checked yet, soon after they come online).
+        self._update_timer = QTimer(self)
+        self._update_timer.timeout.connect(self._update_tick)
+        self._update_timer.start(5 * 60 * 1000)
+
+    # -- pending-update checks (feeds the Available Updates page and the sidebar counts) --
+    def _wire_updates(self, s: MachineSession):
+        s.updated.connect(lambda topic, sid=s.id: self._on_session_topic(sid, topic))
+
+    def _on_session_topic(self, sid: str, topic: str):
+        if topic == "updates":
+            self.checking_updates.discard(sid)
+            self.updates_changed.emit()
+
+    def check_updates(self, s: MachineSession):
+        if s.id in self.checking_updates:
+            return
+        self.checking_updates.add(s.id)
+        self._last_update_check[s.id] = time.time()
+        s.refresh_updates()
+        self.updates_changed.emit()
+
+    def check_updates_all(self, only_online: bool = True):
+        for s in self.ordered_sessions:
+            if s.is_configured and (s.is_online or not only_online):
+                self.check_updates(s)
+
+    def _update_tick(self):
+        now = time.time()
+        for s in self.ordered_sessions:
+            if not (s.is_configured and s.is_online) or s.id in self.checking_updates:
+                continue
+            if not s.updates_checked or now - self._last_update_check.get(s.id, 0) > 3600:
+                self.check_updates(s)
 
     @property
     def selected(self) -> Optional[MachineSession]:
@@ -82,11 +123,13 @@ class AppModel(QObject):
                     old.stop()
                 s = make_session(machine)
                 self.sessions[machine.id] = s
+                self._wire_updates(s)
                 s.start()
         else:
             self.machines.append(machine)
             s = make_session(machine)
             self.sessions[machine.id] = s
+            self._wire_updates(s)
             s.start()
             self.selected_id = machine.id
             MachineStore.set_selected_id(machine.id)

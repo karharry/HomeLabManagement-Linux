@@ -14,6 +14,8 @@ from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices
 from core import Machine, NavItem, MachineKind, NAV_GROUP_OF
 from app_model import AppModel
 from overview_page import OverviewPage
+from pages_updates import AvailableUpdatesPage
+import updates_overview
 from machine_editor import MachineEditor
 import remote_desktop
 import wol
@@ -207,12 +209,17 @@ class MainWindow(QMainWindow):
         tm.mode_changed.connect(lambda m: self._mode_actions[m].setChecked(True))
         file_menu.addAction("Check for Updates…", lambda: self.check_updates(True))
 
+        self._updates_mode: Optional[str] = None   # None, "all", or a machine id (Available Updates view)
+        self._updates_page: Optional[QWidget] = None
+        self._updates_item = None
+        self._updates_children: dict = {}
         self._current_page: Optional[QWidget] = None
         self._current_machine_id: Optional[str] = None
         self._current_nav: Optional[NavItem] = None
 
         model.machines_changed.connect(self.rebuild_sidebar)
         model.selection_changed.connect(self._on_selection_changed)
+        model.updates_changed.connect(self._refresh_update_badges)
         # Group headers in the sidebar bake in a theme color (setForeground isn't palette-driven
         # like the rest of the tree, which just inherits QApplication's palette automatically) —
         # rebuild on a theme change so they don't go stale when the OS light/dark setting flips.
@@ -237,6 +244,7 @@ class MainWindow(QMainWindow):
         all_font.setBold(True)
         all_item.setFont(0, all_font)
         self.tree.addTopLevelItem(all_item)
+        self._build_updates_items(sch)
         for s in self.model.ordered_sessions:
             m_item = QTreeWidgetItem([self._machine_label(s)])
             m_item.setData(0, ROLE_KIND, "machine")
@@ -267,6 +275,66 @@ class MainWindow(QMainWindow):
                 s.updated.connect(lambda topic, sid=s.id: self._on_session_updated(sid, topic))
                 s.action_error.connect(lambda msg, sid=s.id: self._on_action_error(sid, msg))
 
+    # -- Available Updates (sidebar entry + one child per machine with its pending count) --
+    def _updates_label(self) -> str:
+        total = updates_overview.total_count(self.model.ordered_sessions)
+        return "Available Updates" + (f"  ({total})" if total else "")
+
+    def _updates_child_label(self, s) -> str:
+        n = updates_overview.count_for(s)
+        return f"{s.display_name}  ({n})" if n else s.display_name
+
+    def _build_updates_items(self, sch):
+        item = QTreeWidgetItem([self._updates_label()])
+        item.setData(0, ROLE_KIND, "updates")
+        item.setForeground(0, QColor(sch.machine))
+        f = item.font(0)
+        f.setBold(True)
+        item.setFont(0, f)
+        self.tree.addTopLevelItem(item)
+        self._updates_item = item
+        self._updates_children = {}
+        for s in self.model.ordered_sessions:
+            child = QTreeWidgetItem([self._updates_child_label(s)])
+            child.setData(0, ROLE_KIND, "updatesmachine")
+            child.setData(0, ROLE_MACHINE_ID, s.id)
+            child.setForeground(0, QColor(sch.warning if updates_overview.count_for(s) else sch.nav))
+            item.addChild(child)
+            self._updates_children[s.id] = child
+        item.setExpanded(self._updates_mode is not None)
+        if self._updates_mode is not None:
+            self.tree.setCurrentItem(item if self._updates_mode == "all" else
+                                     self._updates_children.get(self._updates_mode, item))
+
+    def _refresh_update_badges(self):
+        if self._updates_item is None:
+            return
+        sch = theme.current()
+        self._updates_item.setText(0, self._updates_label())
+        for s in self.model.ordered_sessions:
+            child = self._updates_children.get(s.id)
+            if child is not None:
+                child.setText(0, self._updates_child_label(s))
+                child.setForeground(0, QColor(sch.warning if updates_overview.count_for(s) else sch.nav))
+
+    def _show_updates(self, machine_id: Optional[str] = None):
+        self._updates_mode = machine_id or "all"
+        if self.model.selected_id is not None:
+            self.model.select(None)       # -> selection_changed -> _on_selection_changed renders the page
+        else:
+            self._on_selection_changed()
+
+    def _render_updates(self):
+        if self._updates_page is not None:
+            self.stack.removeWidget(self._updates_page)
+            self._updates_page.deleteLater()
+        mode = self._updates_mode
+        self._updates_page = AvailableUpdatesPage(self.model, None if mode == "all" else mode)
+        self.stack.addWidget(self._updates_page)
+        self.stack.setCurrentWidget(self._updates_page)
+        self.setWindowTitle("HomeLab Management — Available Updates")
+        self.toolbar.setVisible(False)
+
     def _machine_label(self, s) -> str:
         dot = {"connected": "\U0001f7e2", "connecting": "\U0001f7e1", "failed": "\U0001f534"}.get(s.state.kind, "⚪")
         return f"{dot} {s.display_name}"
@@ -293,9 +361,20 @@ class MainWindow(QMainWindow):
     def _item_clicked(self, item: QTreeWidgetItem, column: int):
         kind = item.data(0, ROLE_KIND)
         if kind == "overview":
-            self.model.select(None)
+            was = self._updates_mode
+            self._updates_mode = None
+            if self.model.selected_id is None and was is not None:
+                self._on_selection_changed()   # selection didn't change, so re-render the overview ourselves
+            else:
+                self.model.select(None)
+        elif kind == "updates":
+            self._show_updates(None)
+            item.setExpanded(True)
+        elif kind == "updatesmachine":
+            self._show_updates(item.data(0, ROLE_MACHINE_ID))
         elif kind == "machine":
             machine_id = item.data(0, ROLE_MACHINE_ID)
+            self._updates_mode = None
             self.model.select(machine_id)
             item.setExpanded(True)
         elif kind == "nav":
@@ -347,7 +426,12 @@ class MainWindow(QMainWindow):
 
     # -- selection / detail --
     def _on_selection_changed(self):
+        if self.model.selected_id is not None:
+            self._updates_mode = None      # picking a machine leaves the Available Updates view
         self.rebuild_sidebar()
+        if self._updates_mode is not None:
+            self._render_updates()
+            return
         if self.model.selected_id:
             self._show_machine(self.model.selected_id, NavItem.dashboard)
         else:

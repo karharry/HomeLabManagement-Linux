@@ -281,7 +281,7 @@ def _parse_software_updates(text: str) -> list[UpdateItem]:
         if not t.startswith("* Label:"):
             continue
         name = t.replace("* Label:", "").strip()
-        out.append(UpdateItem(id=name, name=name, newVersion="", isSecurity=("security" in name.lower())))
+        out.append(UpdateItem(id=name, name=name, newVersion="", isSecurity=("security" in name.lower()), source="macOS"))
     return out
 
 
@@ -310,7 +310,10 @@ def _parse_brew_outdated(text: str) -> list[UpdateItem]:
                                    source="Homebrew"))
         return out
 
-    return items("formulae") + items("casks")
+    casks = items("casks")
+    for c in casks:
+        c.source = "Homebrew Cask"
+    return items("formulae") + casks
 
 
 def _parse_who(text: str) -> list[LoggedInUser]:
@@ -351,6 +354,7 @@ class MacSession(MachineSession):
         self.software_loaded = False
         self.updates: list[UpdateItem] = []
         self.updates_checked = False
+        self.can_install_updates = True  # Homebrew only; macOS system updates need a manual softwareupdate
         self.brew_outdated_count = 0
         self.users: list[LoggedInUser] = []
         self.log_lines: list[str] = []

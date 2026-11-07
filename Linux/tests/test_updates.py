@@ -1,0 +1,101 @@
+import updates_overview as uo
+from linux_session import UpdateItem
+from core import Machine, MachineKind
+
+
+def U(name, ver="1", src="", sec=False):
+    return UpdateItem(id=name, name=name, newVersion=ver, isSecurity=sec, source=src)
+
+
+def test_categorize_across_kinds():
+    assert uo.categorize(U("Bazzite OS image", src="rpm-ostree")) == uo.OS
+    assert uo.categorize(U("macOS Sequoia 15.1", src="macOS")) == uo.OS
+    assert uo.categorize(U("TrueNAS 25.10.2", src="TrueNAS")) == uo.OS
+    assert uo.categorize(U("2024-11 Cumulative Update for Windows 11", src="Windows Update")) == uo.OS
+    assert uo.categorize(U("org.mozilla.firefox", src="flatpak")) == uo.SOFTWARE
+    assert uo.categorize(U("Mozilla Firefox", src="winget")) == uo.SOFTWARE
+    assert uo.categorize(U("iterm2", src="Homebrew Cask")) == uo.SOFTWARE
+    assert uo.categorize(U("openssl")) == uo.PACKAGES
+    assert uo.categorize(U("wget", src="Homebrew")) == uo.PACKAGES
+
+
+def test_rows_grouped_and_security_first():
+    class S: updates = [U("zlib"), U("openssl", sec=True), U("app", src="flatpak"), U("os", src="rpm-ostree")]
+    rows = uo.rows_for(S)
+    assert [r.category for r in rows] == [uo.OS, uo.PACKAGES, uo.PACKAGES, uo.SOFTWARE]
+    assert rows[1].name == "openssl" and rows[1].security
+    assert uo.count_for(S) == 4 and uo.total_count([S, S]) == 8 and not uo.can_install(S)
+
+
+def test_truenas_update_status_to_list():
+    from machine_session import make_session
+    s = make_session(Machine(kind=MachineKind.truenas, host="h"))
+    s.update_status, s.update_version = "Update available", "25.10.3"
+    s._sync_updates_list()
+    assert [(u.name, u.source) for u in s.updates] == [("TrueNAS 25.10.3", "TrueNAS")] and s.updates_checked
+    s.update_status = "Up to date"
+    s._sync_updates_list()
+    assert s.updates == []
+
+
+def test_kind_install_flags():
+    from machine_session import make_session
+    assert make_session(Machine(kind=MachineKind.debian, host="h", user="u")).can_install_updates
+    assert make_session(Machine(kind=MachineKind.bazzite, host="h", user="u")).can_install_updates
+    assert not make_session(Machine(kind=MachineKind.windows, host="h", user="u")).can_install_updates
+    assert not make_session(Machine(kind=MachineKind.opnsense, host="h", user="u")).can_install_updates
+    p = make_session(Machine(kind=MachineKind.proxmox, host="h", user="u"))
+    assert not p.can_install_updates
+    p.machine.sshEnabled = True
+    assert p.can_install_updates
+
+
+def test_overview_page_and_sidebar_badges():
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from app_model import AppModel
+    from main_window import MainWindow
+    from pages_updates import AvailableUpdatesPage
+    m = AppModel()
+    a, b = Machine(kind=MachineKind.debian, name="Deb", host="h1", user="u"), Machine(kind=MachineKind.windows, name="Win", host="h2", user="u")
+    m.upsert(a, secret="x")
+    m.upsert(b, secret="x")
+    for s in m.sessions.values():
+        s.stop()
+    sa, sb = m.sessions[a.id], m.sessions[b.id]
+    sa.updates, sa.updates_checked = [U("openssl", sec=True), U("curl")], True
+    sb.updates, sb.updates_checked = [U("KB5000", src="Windows Update")], True
+    w = MainWindow(m)
+    w.rebuild_sidebar()
+    assert w._updates_item.text(0) == "Available Updates  (3)"
+    assert w._updates_children[a.id].text(0) == "Deb  (2)" and w._updates_children[b.id].text(0) == "Win  (1)"
+    w._show_updates(None)
+    assert isinstance(w._updates_page, AvailableUpdatesPage) and m.selected_id is None
+    w._show_updates(a.id)
+    assert w._updates_page.machine_id == a.id
+    sa.updates = []
+    m.updates_changed.emit()
+    assert w._updates_children[a.id].text(0) == "Deb" and w._updates_item.text(0) == "Available Updates  (1)"
+    # picking a machine leaves the updates view
+    m.select(b.id)
+    assert w._updates_mode is None
+
+
+def test_update_tick_checks_unchecked_online_machines(monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from app_model import AppModel
+    from core import ConnectionState
+    m = AppModel()
+    a = Machine(kind=MachineKind.debian, name="Deb", host="h1", user="u")
+    m.upsert(a, secret="x")
+    s = m.sessions[a.id]
+    s.stop()
+    calls = []
+    monkeypatch.setattr(s, "refresh_updates", lambda: calls.append(1))
+    s.state = ConnectionState(ConnectionState.CONNECTED)
+    m._update_tick()
+    m._update_tick()          # already checking: not queued twice
+    assert calls == [1] and a.id in m.checking_updates
+    s.updated.emit("updates")
+    assert a.id not in m.checking_updates
