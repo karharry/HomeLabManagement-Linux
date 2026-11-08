@@ -500,10 +500,22 @@ class OPNsenseSession(MachineSession):
     def refresh_updates(self):
         def do():
             c = self._client()
+            self.updates_error = None
+            # The status endpoint only reports what the last check found; ask OPNsense to check its mirrors now.
+            try:
+                import time as _t
+                c.post("core/firmware/check")
+                for _ in range(24):
+                    _t.sleep(2.5)
+                    st = c.get("core/firmware/upgradestatus") or {}
+                    if _str(st, "status") in ("done", "error", ""):
+                        break
+            except Exception as e:
+                self.updates_error = f"Couldn't trigger a firmware check: {e}"
             try:
                 fw = c.get("core/firmware/status") or {}
             except Exception as e:
-                self.action_error_text = str(e)
+                self.updates_error = f"Couldn't read the firmware status: {e}"
                 return
             status = _str(fw, "status")
             self.firmware_status_text = status or None
@@ -540,6 +552,8 @@ class OPNsenseSession(MachineSession):
                 return
             log, status = "", ""
             deadline = _t.time() + 3600
+            started = False                    # upgradestatus still shows the previous run until this one starts
+            seen_at = _t.time()
             while _t.time() < deadline:
                 _t.sleep(5)
                 try:
@@ -549,7 +563,9 @@ class OPNsenseSession(MachineSession):
                     log += "\n(lost contact with the firewall — it is probably rebooting to finish the update)"
                     break
                 status, log = _str(st, "status"), _str(st, "log") or log
-                if status in ("done", "error", "reboot"):
+                if status == "running":
+                    started = True
+                if status in ("done", "error", "reboot") and (started or _t.time() - seen_at > 40):
                     break
             self.refresh_updates()
             on_done(f"Update status: {status or 'unknown'}\n\n{log}".strip())

@@ -1115,15 +1115,18 @@ done
         def do():
             c = self._client
             if not c:
+                self.updates_error = "Not connected to TrueNAS."
                 return
             try:
                 # update.check_available was removed in newer SCALE releases (confirmed: throws
                 # "Method does not exist" on a real 25.10.7/Goldeye box) — update.status is the
                 # current method, shaped as {"code": "NORMAL", "status": {"new_version": ...}, "error": ...}
                 # rather than the old flat {"status", "version"}.
-                obj = c.call_raw("update.status")
-            except Exception:
+                obj = c.call_raw("update.status", timeout=60)
+            except Exception as e:
+                self.updates_error = f"Couldn't read the update status: {e}"
                 return
+            self.updates_error = None
             code = _tn_str(obj, "code")
             labels = {"NORMAL": "Up to date", "REBOOT_REQUIRED": "Reboot required to finish an update",
                       "HAS_UPDATE": "Update available", "UPDATE_AVAILABLE": "Update available",

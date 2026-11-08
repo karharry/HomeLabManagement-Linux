@@ -85,8 +85,18 @@ class AvailableUpdatesPage(QWidget):
         return [s for s in ss if s.id == self.machine_id] if self.machine_id else ss
 
     # -- UI --
+    def _signature(self, sessions):
+        return tuple((s.id, s.display_name, s.state.kind, s.state.message, s.updates_checked, s.reboot_required,
+                      s.updates_error, s.id in self.model.checking_updates, s.id in self._busy,
+                      tuple((u.name, getattr(u, "newVersion", "")) for u in s.updates)) for s in sessions) \
+            + (frozenset(self._expanded), frozenset(self._collapsed), theme.current().text)
+
     def rebuild(self):
         sessions = self._sessions()
+        sig = self._signature(sessions)
+        if sig == getattr(self, "_last_sig", None):
+            return                       # nothing visible changed (e.g. another machine's poll)
+        self._last_sig = sig
         bar = self.scroll.verticalScrollBar()
         pos = bar.value()
         total = uo.total_count(sessions)
@@ -130,7 +140,7 @@ class AvailableUpdatesPage(QWidget):
         head.addStretch(1)
         checking = s.id in self.model.checking_updates
         chk = QPushButton("Checking…" if checking else "Check")
-        chk.setEnabled(not checking and s.is_configured)
+        chk.setEnabled(not checking and s.is_configured and s.is_online)
         chk.clicked.connect(lambda _, ss=s: self.model.check_updates(ss))
         head.addWidget(chk)
         ic = uo.installable_count(s)
@@ -218,7 +228,7 @@ class AvailableUpdatesPage(QWidget):
     # -- actions --
     def _check(self):
         for s in self._sessions():
-            if s.is_configured:
+            if s.is_configured and s.is_online:
                 self.model.check_updates(s)
 
     def _run_update(self, s, on_finished):

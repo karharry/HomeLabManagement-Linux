@@ -644,33 +644,49 @@ class GamingLinuxSession(LinuxSession):
     # -- updates: rpm-ostree + flatpak (Bazzite) or pacman + flatpak (CachyOS) --
     def refresh_updates(self):
         def do():
+            from linux_session import ARCH_CHECK_SCRIPT
             items: list[UpdateItem] = []
+            errors: list[str] = []
+            ssh = self._ssh()
             try:
-                if self.is_ostree or "bazzite" in self.os_id:
-                    t = self._runner.sh("rpm-ostree upgrade --check 2>&1", self._ssh(), sudo=True, merge=True)
+                # Decide ostree vs pacman here: the poll's os-release data may not have arrived yet.
+                info = self._runner.sh("(. /etc/os-release; echo \"$ID $ID_LIKE\"); [ -e /run/ostree-booted ] && echo ostree", ssh)
+            except Exception as e:
+                self.updates_error = f"Couldn't reach the machine: {e}"
+                return
+            ostree = "ostree" in info or "bazzite" in info.lower()
+            if ostree:
+                self.is_ostree = True
+            try:
+                if ostree:
+                    t = self._runner.sh("rpm-ostree upgrade --check 2>&1", ssh, sudo=True, merge=True, timeout=300)
                     if "AvailableUpdate" in t:
                         ver = re.search(r"Version:\s*(\S+)", t)
                         items.append(UpdateItem(id="rpm-ostree", name="Bazzite OS image",
                                                 newVersion=ver.group(1) if ver else "new image", isSecurity=False,
                                                 source="rpm-ostree"))
+                    elif "error" in t.lower() or "password" in t.lower():
+                        errors.append("rpm-ostree check: " + " ".join(t.split())[:200])
+                    self.reboot_required = "yes" in self._runner.sh("[ -e /run/ostree/staged-deployment ] && echo yes", ssh)
                 else:
-                    t = self._runner.sh("pacman -Qu 2>/dev/null", self._ssh())
+                    t = self._runner.sh(ARCH_CHECK_SCRIPT, ssh, sudo=True, timeout=300)
                     for it in _parse_pacman_updates(t):
                         it.source = "pacman"
                         items.append(it)
-                self.reboot_required = "yes" in self._runner.sh(
-                    "[ -e /run/ostree/staged-deployment ] && echo yes", self._ssh())
-                fp = self._runner.sh("flatpak remote-ls --updates --columns=application,version 2>/dev/null",
-                                     self._ssh())
+            except Exception as e:
+                errors.append(f"System update check failed: {e}")
+            try:
+                fp = self._runner.sh("flatpak remote-ls --updates --columns=application,version 2>/dev/null", ssh, timeout=180)
                 for line in fp.splitlines():
                     f = line.split("\t")
                     if f and f[0].strip():
                         items.append(UpdateItem(id=f"flatpak-{f[0].strip()}", name=f[0].strip(),
                                                 newVersion=(f[1].strip() if len(f) > 1 else ""),
                                                 isSecurity=False, source="flatpak"))
-            except Exception:
-                return
+            except Exception as e:
+                errors.append(f"Flatpak check failed: {e}")
             self.updates = items
+            self.updates_error = "; ".join(errors) or None
             self.updates_checked = True
         self.submit(do, "updates")
 

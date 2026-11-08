@@ -362,25 +362,24 @@ Sx WINGET ([pscustomobject]@{text=$wg})
 
 
 def parse_winget_upgrade(text: str) -> list[dict]:
-    """Parses `winget upgrade`'s fixed-width table: columns are located from the header line
-    (Name  Id  Version  Available  Source) and the dashed separator beneath it."""
+    """Parses `winget upgrade`'s fixed-width table without relying on English headers: the dashed separator
+    line marks the table, the line above it is the header, and columns start where header words start
+    (columns are padded with 2+ spaces). Expected order: Name, Id, Version, Available[, Source]."""
     lines = [l.rstrip("\r") for l in (text or "").splitlines()]
-    hdr = next((i for i, l in enumerate(lines) if l.lstrip().startswith("Name") and "Id" in l and "Available" in l), None)
-    if hdr is None:
+    sep = next((i for i, l in enumerate(lines) if len(l.strip()) > 20 and set(l.strip()) == {"-"}), None)
+    if sep is None or sep == 0:
         return []
-    h = lines[hdr]
-    cols = [h.index(c) for c in ("Name", "Id", "Version", "Available") if c in h]
+    cols = [m.start() for m in re.finditer(r"\S+(?: \S+)*", lines[sep - 1])]
     if len(cols) < 4:
         return []
-    src = h.index("Source") if "Source" in h else None
+    ends = cols[1:] + [None]
     out = []
-    for l in lines[hdr + 2:]:
-        if not l.strip() or l.lstrip().startswith(("-", "\\", "|")) or "upgrades available" in l.lower() or len(l) < cols[3]:
+    for l in lines[sep + 1:]:
+        if not l.strip() or len(l) <= cols[3] or re.match(r"^\s*\d+\s", l) and len(l.split()) < 4:
             continue
-        name, wid = l[cols[0]:cols[1]].strip(), l[cols[1]:cols[2]].strip()
-        cur, new = l[cols[2]:cols[3]].strip(), l[cols[3]:src if src else None].strip()
-        if name and new:
-            out.append(dict(name=name, id=wid, cur=cur, new=new))
+        cells = [l[a:b].strip() for a, b in zip(cols, ends)]
+        if cells[0] and cells[3]:
+            out.append(dict(name=cells[0], id=cells[1], cur=cells[2], new=cells[3]))
     return out
 
 
@@ -1040,7 +1039,7 @@ class WindowsSession(MachineSession):
         def do():
             from linux_session import UpdateItem
             try:
-                t = self._runner.ps(PENDING_SCRIPT, self._ssh())
+                t = self._runner.ps(PENDING_SCRIPT, self._ssh(), timeout=420)
             except Exception as e:
                 self.updates_error = str(e)
                 return

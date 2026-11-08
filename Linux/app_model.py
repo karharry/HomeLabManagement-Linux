@@ -32,12 +32,14 @@ class AppModel(QObject):
         self._mark_foreground()
         self.checking_updates: set[str] = set()
         self._last_update_check: dict[str, float] = {}
+        self._update_started: dict[str, float] = {}
         for s in self.sessions.values():
             self._wire_updates(s)
         # Re-check every machine hourly (and any that haven't been checked yet, soon after they come online).
         self._update_timer = QTimer(self)
         self._update_timer.timeout.connect(self._update_tick)
         self._update_timer.start(5 * 60 * 1000)
+        QTimer.singleShot(30_000, self._update_tick)   # first pass shortly after start, once machines are online
 
     # -- pending-update checks (feeds the Available Updates page and the sidebar counts) --
     def _wire_updates(self, s: MachineSession):
@@ -52,21 +54,23 @@ class AppModel(QObject):
         if s.id in self.checking_updates:
             return
         self.checking_updates.add(s.id)
-        self._last_update_check[s.id] = time.time()
+        self._update_started[s.id] = self._last_update_check[s.id] = time.time()
         s.refresh_updates()
         self.updates_changed.emit()
 
-    def check_updates_all(self, only_online: bool = True):
-        for s in self.ordered_sessions:
-            if s.is_configured and (s.is_online or not only_online):
-                self.check_updates(s)
-
     def _update_tick(self):
         now = time.time()
+        stuck = [sid for sid in self.checking_updates if now - self._update_started.get(sid, now) > 15 * 60]
+        for sid in stuck:               # a job that never reported back must not pin the UI on "Checking…"
+            self.checking_updates.discard(sid)
+        if stuck:
+            self.updates_changed.emit()
         for s in self.ordered_sessions:
             if not (s.is_configured and s.is_online) or s.id in self.checking_updates:
                 continue
-            if not s.updates_checked or now - self._last_update_check.get(s.id, 0) > 3600:
+            since = now - self._last_update_check.get(s.id, 0)
+            # hourly refresh; a machine that has never produced a result is retried every 15 min, not every tick
+            if since > 3600 or (not s.updates_checked and since > 900):
                 self.check_updates(s)
 
     @property
@@ -142,6 +146,9 @@ class AppModel(QObject):
         s = self.sessions.pop(machine_id, None)
         if s:
             s.stop()
+        self.checking_updates.discard(machine_id)
+        self._last_update_check.pop(machine_id, None)
+        self._update_started.pop(machine_id, None)
         self.machines = [m for m in self.machines if m.id != machine_id]
         MachineStore.forget_secrets(machine_id)
         MachineStore.save(self.machines)

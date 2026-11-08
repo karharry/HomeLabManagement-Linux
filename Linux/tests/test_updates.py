@@ -24,7 +24,7 @@ def test_rows_grouped_and_security_first():
     rows = uo.rows_for(S)
     assert [r.category for r in rows] == [uo.OS, uo.PACKAGES, uo.PACKAGES, uo.SOFTWARE]
     assert rows[1].name == "openssl" and rows[1].security
-    assert uo.count_for(S) == 4 and uo.total_count([S, S]) == 8 and not uo.can_install(S)
+    assert uo.count_for(S) == 4 and uo.total_count([S, S]) == 8
 
 
 def test_truenas_update_status_to_list():
@@ -223,3 +223,85 @@ def test_proxmox_check_runs_apt_update_before_reading(monkeypatch):
     s._queue.get_nowait()[0]()
     assert [o[0] for o in order] == ["post", "wait", "get"] and [u.name for u in s.updates] == ["pve-manager"]
     assert s.updates_error is None
+
+
+def test_gaming_check_detects_distro_itself_and_reports_partial_failures():
+    from machine_session import make_session
+    from linux_session import ARCH_CHECK_SCRIPT
+    s = make_session(Machine(kind=MachineKind.bazzite, host="h", user="u"))
+    seen = []
+
+    def fake(script, st, sudo=False, merge=False, **k):
+        seen.append(script)
+        if "os-release" in script:
+            return "cachyos arch\n"                      # CachyOS: pacman path, even before the first poll
+        if script == ARCH_CHECK_SCRIPT:
+            return "linux-cachyos 6.17-1 -> 6.18-1\n"
+        if "flatpak" in script:
+            raise RuntimeError("flatpak exploded")
+        return ""
+    s._runner.sh = fake
+    s.refresh_updates()
+    s._queue.get_nowait()[0]()
+    assert [(u.name, u.source) for u in s.updates] == [("linux-cachyos", "pacman")]
+    assert "Flatpak check failed" in s.updates_error and s.updates_checked
+    assert not any("rpm-ostree" in x for x in seen)
+    # Bazzite: rpm-ostree path
+    s.updates = []
+    s._runner.sh = lambda script, st, sudo=False, **k: ("bazzite fedora\nostree\n" if "os-release" in script else
+                                                        "AvailableUpdate:\n  Version: 43.20261110\n" if "rpm-ostree upgrade" in script else "")
+    s.refresh_updates()
+    s._queue.get_nowait()[0]()
+    assert [(u.name, u.newVersion) for u in s.updates] == [("Bazzite OS image", "43.20261110")]
+
+
+def test_checking_flag_is_released_when_a_job_never_reports_back():
+    from app_model import AppModel
+    import time
+    m = AppModel()
+    m.checking_updates.add("ghost")
+    m._update_started["ghost"] = time.time() - 16 * 60
+    m._update_tick()
+    assert "ghost" not in m.checking_updates
+
+
+def test_review_fixes():
+    import time
+    from updates_overview import categorize, SOFTWARE, OS
+    assert categorize(U("Windows Terminal", src="winget")) == SOFTWARE
+    assert categorize(U("macOS Sequoia 15.2")) == OS
+    import windows_session as w
+    ru = ("Nom                   ID               Version  Disponible  Source\n"
+          "------------------------------------------------------------------\n"
+          "Mozilla Firefox (x64) Mozilla.Firefox  131.0    132.0       winget\n"
+          "1 mises à niveau disponibles.\n")
+    assert w.parse_winget_upgrade(ru) == [dict(name="Mozilla Firefox (x64)", id="Mozilla.Firefox", cur="131.0", new="132.0")]
+    from machine_session import make_session
+    from app_model import AppModel
+    from core import ConnectionState
+    m = AppModel()
+    a = Machine(kind=MachineKind.debian, name="Deb", host="h1", user="u")
+    m.upsert(a, secret="x")
+    s = m.sessions[a.id]
+    s.stop()
+    s.state = ConnectionState(ConnectionState.CONNECTED)
+    calls = []
+    s.refresh_updates = lambda: calls.append(1)
+    m._update_tick()
+    s.updated.emit("updates")            # the check failed: updates_checked stays False
+    m._last_update_check[a.id] = time.time() - 400
+    m._update_tick()                      # only 6-7 minutes since the last try: no retry storm
+    assert calls == [1]
+    m._last_update_check[a.id] = time.time() - 1000
+    m._update_tick()
+    assert calls == [1, 1]
+    m.remove(a.id)
+    assert a.id not in m._last_update_check and a.id not in m.checking_updates
+    # PiKVM-style Arch upgrade wraps pacman with rw/ro
+    from linux_session import LinuxSession
+    arch = make_session(Machine(kind=MachineKind.arch, host="h", user="u"))
+    seen = []
+    arch._runner.sh = lambda script, st, **k: seen.append(script) or ""
+    arch.upgrade_all(lambda out: None)
+    arch._queue.get_nowait()[0]()
+    assert seen[0].startswith("command -v rw") and "pacman -Syu" in seen[0] and seen[0].rstrip().endswith("&& ro")

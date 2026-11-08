@@ -99,7 +99,10 @@ fi
 UPDATES_SCRIPT = """
 softwareupdate -l 2>&1
 echo '---BREW---'
-command -v brew >/dev/null 2>&1 && brew outdated --json=v2 2>/dev/null
+if command -v brew >/dev/null 2>&1; then
+  HOMEBREW_NO_ENV_HINTS=1 brew update --quiet >/dev/null 2>&1
+  brew outdated --json=v2 2>/dev/null
+fi
 """
 
 WIREGUARD_STATUS_SCRIPT = """
@@ -642,9 +645,11 @@ class MacSession(MachineSession):
 
     def refresh_updates(self):
         def do():
+            self.updates_error = None
             try:
-                t = self._runner.sh(UPDATES_SCRIPT, self._ssh())
-            except Exception:
+                t = self._runner.sh(UPDATES_SCRIPT, self._ssh(), timeout=600)
+            except Exception as e:
+                self.updates_error = f"Couldn't check for updates: {e}"
                 return
             parts = t.split("---BREW---")
             brew_items = _parse_brew_outdated(parts[1] if len(parts) > 1 else "")

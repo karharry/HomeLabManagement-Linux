@@ -1198,7 +1198,7 @@ class LinuxSession(MachineSession):
             try:
                 t = self._runner.sh(cmd, self._ssh(), sudo=is_arch, timeout=300)
             except Exception as e:
-                self.updates_error = str(e)
+                self.updates_error = f"Couldn't check for updates: {e}"
                 return
             t, _, rb = t.partition("---RB---")
             self.reboot_required = "yes" in rb
@@ -1211,7 +1211,9 @@ class LinuxSession(MachineSession):
         def do():
             from core import MachineKind
             flatpak = "; command -v flatpak >/dev/null 2>&1 && flatpak update -y --noninteractive 2>&1"
-            cmd = ("pacman -Syu --noconfirm 2>&1" + flatpak if self.machine.kind == MachineKind.arch else
+            # PiKVM (Arch) mounts / read-only: its `rw`/`ro` helpers remount it around the upgrade.
+            rw, ro = "command -v rw >/dev/null 2>&1 && rw; ", "; command -v ro >/dev/null 2>&1 && ro"
+            cmd = (rw + "pacman -Syu --noconfirm 2>&1" + flatpak + ro if self.machine.kind == MachineKind.arch else
                    "export DEBIAN_FRONTEND=noninteractive; apt-get update && "
                    "apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade" + flatpak +
                    "; [ -e /var/run/reboot-required ] && echo '*** A reboot is required to finish this update.'")

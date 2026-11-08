@@ -26,10 +26,10 @@ class UpdateRow:
 def categorize(item) -> str:
     src = (getattr(item, "source", "") or "").strip().lower()
     name = (getattr(item, "name", "") or "").strip().lower()
-    if src in _OS_SOURCES or name.startswith(_OS_NAME_HINTS) or "os image" in name:
-        return OS
-    if src in _SOFTWARE_SOURCES:
+    if src in _SOFTWARE_SOURCES:      # an explicit source wins over name hints ("Windows Terminal" via winget)
         return SOFTWARE
+    if src in _OS_SOURCES or (not src and name.startswith(_OS_NAME_HINTS)) or "os image" in name:
+        return OS
     return PACKAGES
 
 
@@ -49,10 +49,6 @@ def count_for(session) -> int:
 
 def total_count(sessions) -> int:
     return sum(count_for(s) for s in sessions)
-
-
-def can_install(session) -> bool:
-    return bool(getattr(session, "can_install_updates", False))
 
 
 def installable_count(session) -> int:
