@@ -332,6 +332,18 @@ def _parse_who(text: str) -> list[LoggedInUser]:
 BREW_PATH = 'export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/local/sbin:$PATH"\n'
 
 
+def brew_upgrade_script(password: str) -> str:
+    """`brew upgrade` over SSH has no terminal, but casks (uninstallers, pkg installers) call sudo. Give sudo a
+    throwaway SUDO_ASKPASS helper holding the SSH password (mode 700, deleted right after) so they can run."""
+    import base64
+    helper = base64.b64encode(f"#!/bin/sh\nprintf '%s\\n' {quote(password)}\n".encode()).decode()
+    return (f'AP=$(mktemp /tmp/hlm-askpass.XXXXXX) || exit 1\n'
+            f'trap \'rm -f "$AP"\' EXIT\n'
+            f'printf %s {helper} | base64 -D > "$AP"; chmod 700 "$AP"\n'
+            f'export SUDO_ASKPASS="$AP" HOMEBREW_NO_ENV_HINTS=1\n'
+            f'brew upgrade 2>&1\n')
+
+
 class _MacRunner(SSHRunner):
     def sh(self, script: str, s, *args, **kwargs):
         return super().sh(BREW_PATH + script, s, *args, **kwargs)
@@ -650,7 +662,8 @@ class MacSession(MachineSession):
             brew = [u for u in self.updates if u.source.startswith("Homebrew")]
             osu = [u for u in self.updates if u.source == "macOS"]
             if brew:
-                out = self._runner.sh("brew upgrade 2>&1", self._ssh(), sudo=False, merge=True, timeout=3600)
+                out = self._runner.sh(brew_upgrade_script(self._ssh().password), self._ssh(), sudo=False, merge=True,
+                                      timeout=3600)
                 if "command not found" in out:
                     out = "Homebrew isn't installed on this Mac (looked in /opt/homebrew and /usr/local)."
                 parts.append("== Homebrew ==\n" + out)

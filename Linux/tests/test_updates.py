@@ -129,3 +129,17 @@ def test_os_install_capability_flags_and_scripts_fit():
     d = make_session(Machine(kind=MachineKind.debian, host="h", user="u"))
     d.updates = [U("curl")]
     assert uo.installable_count(d) == 1
+
+
+def test_brew_upgrade_gets_sudo_askpass_helper():
+    import subprocess, os, tempfile
+    import macos_session as ms
+    script = ms.brew_upgrade_script("p'a ss$1")
+    assert "SUDO_ASKPASS" in script and "trap" in script
+    d = tempfile.mkdtemp()
+    with open(d + "/brew", "w") as f:
+        f.write('#!/bin/sh\necho "[$($SUDO_ASKPASS)]"\n')
+    os.chmod(d + "/brew", 0o755)
+    r = subprocess.run(["sh", "-c", script.replace("base64 -D", "base64 -d")], capture_output=True, text=True,
+                       env={**os.environ, "PATH": d + ":" + os.environ["PATH"]})
+    assert r.stdout.strip() == "[p'a ss$1]"
