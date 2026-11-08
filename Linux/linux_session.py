@@ -1168,11 +1168,26 @@ class LinuxSession(MachineSession):
     def refresh_updates(self):
         def do():
             from core import MachineKind
-            cmd = ("pacman -Qu 2>/dev/null" if self.machine.kind == MachineKind.arch else
+            is_arch = self.machine.kind == MachineKind.arch
+            # The package lists are only as fresh as the last `apt update`; Cockpit/PackageKit refresh them,
+            # but nothing does on a plain server, so refresh them here (needs sudo, hence a separate call that
+            # may fail without hiding the list). Arch: checkupdates syncs a temp db, so it's safe (pacman -Sy isn't).
+            self.updates_error = None
+            if not is_arch:
+                try:
+                    out = self._runner.sh("export DEBIAN_FRONTEND=noninteractive; apt-get update -q 2>&1 | tail -5",
+                                          self._ssh(), sudo=True, merge=True, timeout=300)
+                    if "E:" in out or "password is required" in out or "not in the sudoers" in out:
+                        self.updates_error = "Couldn't refresh the package lists (apt update): " + " ".join(
+                            l for l in out.splitlines() if l.strip())[:300]
+                except Exception:
+                    pass
+            cmd = ("checkupdates 2>/dev/null || pacman -Qu 2>/dev/null" if is_arch else
                    "apt list --upgradable 2>/dev/null | tail -n +2; echo '---RB---'; [ -e /var/run/reboot-required ] && echo yes")
             try:
-                t = self._runner.sh(cmd, self._ssh())
-            except Exception:
+                t = self._runner.sh(cmd, self._ssh(), timeout=120)
+            except Exception as e:
+                self.updates_error = str(e)
                 return
             t, _, rb = t.partition("---RB---")
             self.reboot_required = "yes" in rb

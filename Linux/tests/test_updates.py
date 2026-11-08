@@ -169,3 +169,25 @@ def test_sidebar_groups_machines_under_all_machines_and_keeps_collapse_state():
     assert not w.tree.topLevelItem(0).isExpanded()
     w._show_updates(None)
     assert w._updates_item.isExpanded()
+
+
+def test_debian_check_refreshes_apt_lists_first_and_reports_failures():
+    from machine_session import make_session
+    s = make_session(Machine(kind=MachineKind.debian, host="h", user="u"))
+    calls = []
+    apt_list = ("vim-common/stable-security 2:9.1.1230-2+deb13u1 amd64 [upgradable from: 2:9.1]\n"
+                "zlib1g/stable 1:1.3.dfsg+real-1 amd64 [upgradable from: 1:1.2]\n---RB---\nyes\n")
+
+    def fake(script, st, sudo=False, merge=False, **k):
+        calls.append((script, sudo))
+        return "" if "apt-get update" in script else apt_list
+    s._runner.sh = fake
+    s.refresh_updates()
+    s._queue.get_nowait()[0]()          # run the queued job on this thread
+    assert "apt-get update" in calls[0][0] and calls[0][1] is True
+    assert [u.name for u in s.updates] == ["vim-common", "zlib1g"] and s.reboot_required and s.updates_error is None
+    # a failing refresh (no sudo / broken repo) is surfaced, but the cached list is still read
+    s._runner.sh = lambda script, st, sudo=False, **k: ("E: The repository is not signed" if "apt-get update" in script else apt_list)
+    s.refresh_updates()
+    s._queue.get_nowait()[0]()
+    assert s.updates_error and "not signed" in s.updates_error and len(s.updates) == 2

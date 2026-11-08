@@ -210,6 +210,10 @@ class MainWindow(QMainWindow):
         self._mode_actions[tm.mode].setChecked(True)
         tm.mode_changed.connect(lambda m: self._mode_actions[m].setChecked(True))
         file_menu.addAction("Check for Updates…", lambda: self.check_updates(True))
+        file_menu.addSeparator()
+        quit_action = file_menu.addAction("Quit", QApplication.quit)
+        quit_action.setShortcut("Ctrl+Q")
+        quit_action.setMenuRole(QAction.QuitRole)
 
         self._rebuilding = False
         self._all_expanded = True
