@@ -384,10 +384,6 @@ class ProxmoxSession(MachineSession):
     def _slow_refresh(self):
         self.disks = parse_disks(self._optional(self._n("disks/list"), []))
         self.tasks = parse_tasks(self._optional(self._n("tasks"), [], limit=60))
-        apt = self._optional(self._n("apt/update"), None)
-        if apt is not None:
-            self.updates = parse_apt(apt)
-            self.updates_checked = True
 
     def _build_alerts(self):
         a: list[AlertItem] = []
@@ -745,12 +741,24 @@ class ProxmoxSession(MachineSession):
         self.submit(do, "logs")
 
     def refresh_updates(self):
+        """Runs `apt update` on the node first (the API's list is only as fresh as the last index refresh,
+        which Proxmox does just once a day), then reads the upgradable packages."""
         def do():
+            c = self._client()
+            self.updates_error = None
             try:
-                self.updates = parse_apt(self._client().get(self._n("apt/update")) or [])
+                u = c.post(self._n("apt/update"))
+                if isinstance(u, str):
+                    ok, ex = c.wait_task(self.node, u, timeout=180)
+                    if not ok:
+                        self.updates_error = f"apt update on the node failed: {ex} (check the repositories, e.g. the enterprise repo without a subscription)"
+            except ProxmoxError as e:
+                self.updates_error = f"Couldn't refresh the package lists: {e}"
+            try:
+                self.updates = parse_apt(c.get(self._n("apt/update")) or [])
                 self.updates_checked = True
             except Exception as e:
-                raise ProxmoxError(f"Couldn't read the update list: {e}")
+                self.updates_error = f"Couldn't read the update list: {e}"
         self.submit(do, "updates")
 
     def check_for_updates(self):

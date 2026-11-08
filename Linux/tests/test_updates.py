@@ -191,3 +191,35 @@ def test_debian_check_refreshes_apt_lists_first_and_reports_failures():
     s.refresh_updates()
     s._queue.get_nowait()[0]()
     assert s.updates_error and "not signed" in s.updates_error and len(s.updates) == 2
+
+
+def test_arch_check_uses_throwaway_db_and_sudo():
+    from machine_session import make_session
+    from linux_session import ARCH_CHECK_SCRIPT
+    assert "--dbpath" in ARCH_CHECK_SCRIPT and "-Sy" in ARCH_CHECK_SCRIPT and "trap" in ARCH_CHECK_SCRIPT
+    s = make_session(Machine(kind=MachineKind.arch, host="h", user="u"))
+    seen = []
+    s._runner.sh = lambda script, st, sudo=False, **k: seen.append((script, sudo)) or "linux 6.1-1 -> 6.2-1\nopenssl 3.0-1 -> 3.1-1\n"
+    s.refresh_updates()
+    s._queue.get_nowait()[0]()
+    assert seen[0][0] == ARCH_CHECK_SCRIPT and seen[0][1] is True and [u.name for u in s.updates] == ["linux", "openssl"]
+
+
+def test_proxmox_check_runs_apt_update_before_reading(monkeypatch):
+    from machine_session import make_session
+    s = make_session(Machine(kind=MachineKind.proxmox, host="h", user="root@pam!t"))
+    s.node = "pve1"
+    order = []
+
+    class C:
+        def post(self, path, **k):
+            order.append(("post", path)); return "UPID:pve1:x"
+        def wait_task(self, node, upid, timeout=60, interval=1.5):
+            order.append(("wait", upid)); return True, "OK"
+        def get(self, path, **k):
+            order.append(("get", path)); return [{"Package": "pve-manager", "Version": "9.1", "Origin": "Proxmox"}]
+    s._c = C()
+    s.refresh_updates()
+    s._queue.get_nowait()[0]()
+    assert [o[0] for o in order] == ["post", "wait", "get"] and [u.name for u in s.updates] == ["pve-manager"]
+    assert s.updates_error is None

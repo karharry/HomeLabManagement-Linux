@@ -105,6 +105,17 @@ grep -qE 'vmx|svm' /proc/cpuinfo 2>/dev/null && echo VTX
 echo '##END'
 """
 
+# Same trick as `checkupdates`: sync a throwaway copy of the sync dbs, so the real /var/lib/pacman is untouched
+# (a plain `pacman -Sy` risks partial upgrades, and PiKVM's root filesystem is read-only anyway).
+ARCH_CHECK_SCRIPT = r"""
+D=$(mktemp -d /tmp/hlm-pacdb.XXXXXX) || exit 0
+trap 'rm -rf "$D"' EXIT
+ln -s /var/lib/pacman/local "$D/local"
+cp -r /var/lib/pacman/sync "$D/" 2>/dev/null || mkdir -p "$D/sync"
+pacman -Sy --dbpath "$D" --logfile /dev/null >/dev/null 2>&1
+pacman -Qu --dbpath "$D" 2>/dev/null
+"""
+
 PROCESSES_SCRIPT = "ps -eo pid,user:20,pcpu,pmem,comm --sort=-pcpu --no-headers | head -60\n"
 
 GPU_DETAIL_SCRIPT = (
@@ -1182,10 +1193,10 @@ class LinuxSession(MachineSession):
                             l for l in out.splitlines() if l.strip())[:300]
                 except Exception:
                     pass
-            cmd = ("checkupdates 2>/dev/null || pacman -Qu 2>/dev/null" if is_arch else
+            cmd = (ARCH_CHECK_SCRIPT if is_arch else
                    "apt list --upgradable 2>/dev/null | tail -n +2; echo '---RB---'; [ -e /var/run/reboot-required ] && echo yes")
             try:
-                t = self._runner.sh(cmd, self._ssh(), timeout=120)
+                t = self._runner.sh(cmd, self._ssh(), sudo=is_arch, timeout=300)
             except Exception as e:
                 self.updates_error = str(e)
                 return
