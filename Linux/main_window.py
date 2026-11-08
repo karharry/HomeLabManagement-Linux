@@ -161,6 +161,8 @@ class MainWindow(QMainWindow):
         self.tree.setMinimumWidth(220)
         self.tree.setMaximumWidth(340)
         self.tree.itemClicked.connect(self._item_clicked)
+        self.tree.itemExpanded.connect(lambda it: self._on_expanded_changed(it, True))
+        self.tree.itemCollapsed.connect(lambda it: self._on_expanded_changed(it, False))
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._context_menu)
         splitter.addWidget(self.tree)
@@ -209,6 +211,9 @@ class MainWindow(QMainWindow):
         tm.mode_changed.connect(lambda m: self._mode_actions[m].setChecked(True))
         file_menu.addAction("Check for Updates…", lambda: self.check_updates(True))
 
+        self._rebuilding = False
+        self._all_expanded = True
+        self._updates_expanded = False
         self._updates_mode: Optional[str] = None   # None, "all", or a machine id (Available Updates view)
         self._updates_page: Optional[QWidget] = None
         self._updates_item = None
@@ -244,7 +249,7 @@ class MainWindow(QMainWindow):
         all_font.setBold(True)
         all_item.setFont(0, all_font)
         self.tree.addTopLevelItem(all_item)
-        self._build_updates_items(sch)
+        self._rebuilding = True
         for s in self.model.ordered_sessions:
             m_item = QTreeWidgetItem([self._machine_label(s)])
             m_item.setData(0, ROLE_KIND, "machine")
@@ -253,7 +258,7 @@ class MainWindow(QMainWindow):
             mf.setBold(True)
             m_item.setFont(0, mf)
             m_item.setData(0, ROLE_MACHINE_ID, s.id)
-            self.tree.addTopLevelItem(m_item)
+            all_item.addChild(m_item)
             if s.id == self.model.selected_id:
                 last_group = None
                 for nav in s.nav_items:
@@ -274,6 +279,21 @@ class MainWindow(QMainWindow):
                 self._connected_sessions.add(s.id)
                 s.updated.connect(lambda topic, sid=s.id: self._on_session_updated(sid, topic))
                 s.action_error.connect(lambda msg, sid=s.id: self._on_action_error(sid, msg))
+        # "All Machines" is a collapsible group holding every machine; Available Updates follows as its own group.
+        all_item.setExpanded(self._all_expanded or self.model.selected_id is not None)
+        self._build_updates_items(sch)
+        if self.model.selected_id is None and self._updates_mode is None:
+            self.tree.setCurrentItem(all_item)
+        self._rebuilding = False
+
+    def _on_expanded_changed(self, item, expanded: bool):
+        if self._rebuilding:
+            return
+        kind = item.data(0, ROLE_KIND)
+        if kind == "overview":
+            self._all_expanded = expanded
+        elif kind == "updates":
+            self._updates_expanded = expanded
 
     # -- Available Updates (sidebar entry + one child per machine with its pending count) --
     def _updates_label(self) -> str:
@@ -301,7 +321,7 @@ class MainWindow(QMainWindow):
             child.setForeground(0, QColor(sch.warning if updates_overview.count_for(s) else sch.nav))
             item.addChild(child)
             self._updates_children[s.id] = child
-        item.setExpanded(self._updates_mode is not None)
+        item.setExpanded(self._updates_mode is not None or self._updates_expanded)
         if self._updates_mode is not None:
             self.tree.setCurrentItem(item if self._updates_mode == "all" else
                                      self._updates_children.get(self._updates_mode, item))
@@ -478,8 +498,9 @@ class MainWindow(QMainWindow):
 
     def _on_session_updated(self, machine_id: str, topic: str):
         if topic == "poll":
-            for i in range(self.tree.topLevelItemCount()):
-                item = self.tree.topLevelItem(i)
+            holder = self.tree.topLevelItem(0)   # "All Machines"
+            for i in range(holder.childCount() if holder is not None else 0):
+                item = holder.child(i)
                 if item.data(0, ROLE_MACHINE_ID) == machine_id:
                     session = self.model.sessions.get(machine_id)
                     if session:

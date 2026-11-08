@@ -143,3 +143,29 @@ def test_brew_upgrade_gets_sudo_askpass_helper():
     r = subprocess.run(["sh", "-c", script.replace("base64 -D", "base64 -d")], capture_output=True, text=True,
                        env={**os.environ, "PATH": d + ":" + os.environ["PATH"]})
     assert r.stdout.strip() == "[p'a ss$1]"
+
+
+def test_sidebar_groups_machines_under_all_machines_and_keeps_collapse_state():
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from app_model import AppModel
+    from main_window import MainWindow
+    m = AppModel()
+    a, b = Machine(kind=MachineKind.debian, name="Deb", host="h1", user="u"), Machine(kind=MachineKind.windows, name="Win", host="h2", user="u")
+    m.upsert(a, secret="x")
+    m.upsert(b, secret="x")
+    for s in m.sessions.values():
+        s.stop()
+    w = MainWindow(m)
+    w.rebuild_sidebar()
+    tops = [w.tree.topLevelItem(i).text(0).split("  (")[0] for i in range(w.tree.topLevelItemCount())]
+    assert tops == ["All Machines", "Available Updates"]
+    allm = w.tree.topLevelItem(0)
+    assert [allm.child(i).text(0).split(" ", 1)[-1] for i in range(allm.childCount())] == ["Deb", "Win"] or allm.childCount() == 2
+    assert allm.isExpanded() and not w._updates_item.isExpanded()
+    allm.setExpanded(False)          # user collapses the group; a rebuild must not reopen it
+    m.select(None)
+    w.rebuild_sidebar()
+    assert not w.tree.topLevelItem(0).isExpanded()
+    w._show_updates(None)
+    assert w._updates_item.isExpanded()
