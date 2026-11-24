@@ -15,6 +15,7 @@ signal emission to the main thread's event loop since the receiver (a QWidget) l
 from __future__ import annotations
 
 import history
+import logging
 import queue
 import threading
 import time
@@ -290,11 +291,14 @@ class MachineSession(QObject):
                     self.updated.emit(topic)
 
     def _run_poll(self) -> bool:
+        before = self.state.kind
         try:
             ok = self._poll()
         except Exception as e:
             self.state = ConnectionState(ConnectionState.FAILED, str(e))
             ok = False
+        if self.state.kind != before and ConnectionState.FAILED in (before, self.state.kind):
+            logging.info("%s: %s -> %s %s", self.display_name, before, self.state.kind, self.state.message)
         if ok:
             self.failed_since = None
             history.record(self)

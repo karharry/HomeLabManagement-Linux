@@ -86,7 +86,11 @@ cat /proc/meminfo
 echo '##NET'
 cat /proc/net/dev
 echo '##DF'
-df -PT -B1 -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs -x iso9660 2>/dev/null | tail -n +2
+# A stalled network mount (CIFS/NFS to a rebooting NAS or Pi) makes df hang for minutes, which used to fail the whole
+# poll and flag the machine offline. Bound it, and fall back to local filesystems only.
+T=; command -v timeout >/dev/null 2>&1 && T='timeout -s KILL 10'
+DFX='-x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs -x iso9660'
+$T df -PT -B1 $DFX 2>/dev/null | tail -n +2 | grep . || $T df -PT -B1 $DFX -x cifs -x smb3 -x nfs -x nfs4 -x fuse.sshfs 2>/dev/null | tail -n +2
 echo '##SVC'
 systemctl list-units --type=service --all --plain --no-legend --no-pager 2>/dev/null
 echo '##ZPOOL'

@@ -305,3 +305,43 @@ def test_review_fixes():
     arch.upgrade_all(lambda out: None)
     arch._queue.get_nowait()[0]()
     assert seen[0].startswith("command -v rw") and "pacman -Syu" in seen[0] and seen[0].rstrip().endswith("&& ro")
+
+
+def test_offline_toast_waits_for_the_grace_period_and_back_online_only_after_one(monkeypatch):
+    import time
+    from PySide6.QtWidgets import QApplication, QWidget
+    QApplication.instance() or QApplication([])
+    from app_model import AppModel
+    from core import ConnectionState, store
+    from tray import TrayIcon
+    m = AppModel()
+    a = Machine(kind=MachineKind.debian, name="Pi", host="h", user="u")
+    m.upsert(a, secret="x")
+    s = m.sessions[a.id]
+    s.stop()
+    t = TrayIcon(m, QWidget())
+    toasts = []
+    monkeypatch.setattr(t, "showMessage", lambda title, msg, *a_, **k: toasts.append((title, msg)))
+    monkeypatch.setattr(store, "pref", lambda k, d=None: {"alertOfflineMinutes": 5}.get(k, d))
+    s.state = ConnectionState(ConnectionState.CONNECTED)
+    t._notify([s])
+    s.state = ConnectionState(ConnectionState.FAILED, "timed out")
+    s.failed_since = time.monotonic() - 60          # a one-minute stall: no toast
+    t._notify([s])
+    s.state = ConnectionState(ConnectionState.CONNECTED)
+    s.failed_since = None
+    t._notify([s])
+    assert toasts == []
+    s.state = ConnectionState(ConnectionState.FAILED, "timed out")
+    s.failed_since = time.monotonic() - 400         # unreachable for > 5 min: announce once
+    t._notify([s])
+    t._notify([s])
+    s.state = ConnectionState(ConnectionState.CONNECTED)
+    s.failed_since = None
+    t._notify([s])
+    assert [x[1] for x in toasts] == ["Went offline: timed out", "Back online"]
+
+
+def test_df_in_sample_script_is_bounded():
+    import linux_session as ls
+    assert "timeout -s KILL" in ls.SAMPLE_SCRIPT and "-x cifs" in ls.SAMPLE_SCRIPT
