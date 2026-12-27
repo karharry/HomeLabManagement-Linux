@@ -137,7 +137,7 @@ class MachineSession(QObject):
         for item in self.storage:
             if not item.healthy:
                 a.append(AlertItem(id=f"unhealthy-{item.id}", level=AlertItem.CRITICAL,
-                                    title=f"{item.title}: {item.statusText}", detail=item.subtitle))
+                                    title=f"{item.title} is not healthy", detail=f"Pool status: {item.subtitle}"))
         if self.mem_total > 0 and self.mem_used_fraction >= mem_warn:
             a.append(AlertItem(id="mem", level=AlertItem.WARNING,
                                 title=f"Memory is {int(self.mem_used_fraction * 100)}% used",

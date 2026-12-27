@@ -346,7 +346,8 @@ class AlertsPage(SessionPage):
                     text_lay.addWidget(detail)
                 lay.addLayout(text_lay, 1)
                 from truenas import TrueNASSession
-                if isinstance(self.session, TrueNASSession):
+                # Only TrueNAS alert.list entries can be dismissed; storage/health items are derived locally
+                if isinstance(self.session, TrueNASSession) and a.id in {x.id for x in self.session.extra_alerts}:
                     btn = QPushButton("Dismiss")
                     btn.clicked.connect(lambda _, aa=a: self.session.dismiss_alert(aa))
                     lay.addWidget(btn)
