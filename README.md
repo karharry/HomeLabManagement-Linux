@@ -54,6 +54,47 @@ and OPNsense machines, all from one sidebar.
   WidgetKit equivalent
 - **Open at Login**, **Start in tray** and **Start minimized** (mutually exclusive) options
 
+## Checking for and installing updates
+
+Update management is a core part of the app. **Available Updates** in the sidebar
+(with a count of everything pending) lists, across all your machines, the OS,
+package and software updates waiting to be installed, grouped per machine into OS,
+package and software updates. Under it every machine is listed with its own
+pending count; most machine types also have their own Updates page.
+
+The app checks each machine about 30 seconds after it starts, then again every
+hour (a machine that has never been checked is retried every 15 minutes), and
+whenever you press **Check for updates**. A check never installs anything.
+
+From the page you can update one machine or choose **Update all machines…**.
+Updates are installed over SSH, or through the machine's own API for TrueNAS and
+OPNsense, and the output is shown per machine:
+
+- **Debian, Ubuntu, Raspberry Pi OS, PiKVM**: `apt-get update`, then `dist-upgrade`
+  (existing config files are kept), plus Flatpak if installed; PiKVM's root
+  filesystem is switched to read-write for the upgrade and back afterwards
+- **Arch and CachyOS**: `pacman -Syu` plus Flatpak (checks use a throwaway package
+  database, so a check never touches the real one)
+- **Bazzite**: `rpm-ostree upgrade` plus Flatpak; the new image is staged and
+  needs a reboot to take effect
+- **macOS targets**: `softwareupdate` for OS updates and Homebrew (`brew upgrade`,
+  casks included)
+- **Windows targets**: Windows Update (run through a one-shot scheduled task, since
+  Windows refuses to install from an SSH session) and `winget upgrade --all`
+- **TrueNAS SCALE**: the built-in update job (the NAS is not rebooted automatically)
+- **OPNsense**: the firmware update, which can reboot the firewall
+- **Proxmox VE**: `apt dist-upgrade`, which needs SSH enabled on the machine because
+  the Proxmox API cannot upgrade packages; without SSH the page lists the pending
+  updates and points you to the Proxmox web UI
+
+Before anything runs, a confirmation names the machines and warns about the ones
+that can restart or take services down. A machine that needs a reboot afterwards
+shows **A restart is needed** with a **Restart…** button, which asks again before
+rebooting. The only exception is a macOS target, where an OS update can restart the Mac
+as part of installing (the confirmation says so). Upgrades can run for a long
+time (the SSH timeout is one hour), and `sudo` uses the machine's SSH password.
+Updates change real systems: read the confirmation and keep backups.
+
 ## Installation
 
 From source (any distro with Python 3.10+, including Bazzite via a venv / Distrobox):
